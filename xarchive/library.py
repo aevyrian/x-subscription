@@ -1,9 +1,11 @@
 import json
+import hashlib
 import re
 import time
 from pathlib import Path
 
 from .store import target
+from .avatars import avatar_url_ok
 
 KINDS = {'.jpg': 'image', '.jpeg': 'image', '.png': 'image', '.webp': 'image',
          '.gif': 'image', '.avif': 'image', '.mp4': 'video', '.webm': 'video', '.mov': 'video'}
@@ -48,6 +50,10 @@ def index_folder(store, user):
             except (ValueError, KeyError, TypeError, AttributeError, OSError):
                 continue
             store.add_blogger(handle, db)
+            avatar = author.get('profile_image') or ''
+            db.execute("UPDATE bloggers SET display_name=CASE WHEN display_name='' THEN ? ELSE display_name END WHERE user=?", (name, handle))
+            if avatar_url_ok(avatar):
+                db.execute('UPDATE bloggers SET avatar_url=? WHERE user=?', (avatar, handle))
             exists = db.execute('SELECT 1 FROM posts WHERE id=?', (identifier,)).fetchone()
             db.execute('''INSERT INTO posts(id,user,display_name,content,posted_at,url,added)
                           VALUES (?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET
@@ -67,7 +73,8 @@ def index_folder(store, user):
     return new_posts, new_media
 
 
-def list_posts(store, q='', user='', post='', favorite=False, tag='', kind='', limit=30, offset=0):
+def list_posts(store, q='', user='', post='', favorite=False, tag='', kind='', limit=30, offset=0,
+               order='timeline', seed='', snapshot=0):
     where, args = [], []
     if q:
         where.append('(content LIKE ? OR display_name LIKE ? OR user LIKE ? OR tags LIKE ? OR note LIKE ?)')
@@ -84,10 +91,18 @@ def list_posts(store, q='', user='', post='', favorite=False, tag='', kind='', l
     if kind in ('image', 'video'):
         where.append('EXISTS (SELECT 1 FROM media m WHERE m.post_id=posts.id AND kind=?)')
         args.append(kind)
+    snapshot = snapshot if snapshot > 0 else time.time()
+    where.append('added<=?')
+    args.append(snapshot)
     clause = ' WHERE ' + ' AND '.join(where) if where else ''
     total = store.query('SELECT COUNT(*) n FROM posts' + clause, args)[0]['n']
-    rows = store.query('SELECT * FROM posts' + clause + ' ORDER BY length(id) DESC,id DESC LIMIT ? OFFSET ?',
-                       args + [max(1, min(limit, 100)), max(0, offset)])
+    with store.connect() as db:
+        ordering = 'length(id) DESC,id DESC'
+        if order == 'random':
+            db.create_function('shuffle_rank', 1, lambda identifier: hashlib.blake2b((seed[:64] + ':' + identifier).encode(), digest_size=8).hexdigest(), deterministic=True)
+            ordering = 'shuffle_rank(id),id'
+        rows = [dict(r) for r in db.execute('SELECT * FROM posts' + clause + ' ORDER BY ' + ordering + ' LIMIT ? OFFSET ?',
+                                           args + [max(1, min(limit, 100)), max(0, offset)])]
     if rows:
         placeholders = ','.join('?' for _ in rows)
         media = store.query(f'SELECT * FROM media WHERE post_id IN ({placeholders}) ORDER BY id', [r['id'] for r in rows])
@@ -97,4 +112,4 @@ def list_posts(store, q='', user='', post='', favorite=False, tag='', kind='', l
             grouped.setdefault(item['post_id'], []).append(item)
         for row in rows:
             row['media'] = grouped.get(row['id'], [])
-    return {'items': rows, 'total': total}
+    return {'items': rows, 'total': total, 'snapshot': snapshot}

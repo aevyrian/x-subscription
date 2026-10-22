@@ -45,8 +45,9 @@ class Intake(Body):
 
 
 class BloggerEdit(Body):
-    display_name: str = Field(default='', max_length=100)
-    note: str = Field(default='', max_length=2000)
+    display_name: str | None = Field(default=None, max_length=100)
+    note: str | None = Field(default=None, max_length=2000)
+    featured: bool | None = None
 
 
 class SubscriptionEdit(Body):
@@ -242,16 +243,32 @@ def create_app(data_dir=None, run_worker=True, runner=None):
         return {'ok': True}
 
     @app.get('/api/v1/bloggers')
-    def bloggers(_=Depends(admin)):
+    def bloggers(featured: bool = False, _=Depends(admin)):
         return {'items': store.query('''SELECT b.*, (SELECT COUNT(*) FROM posts p WHERE p.user=b.user) post_count,
                        COALESCE(s.enabled,0) subscribed,s.schedule FROM bloggers b LEFT JOIN subscriptions s ON s.user=b.user
-                       ORDER BY b.created DESC''')}
+                       ''' + (' WHERE b.featured=1' if featured else '') + ' ORDER BY b.featured DESC,b.created DESC')}
 
     @app.patch('/api/v1/bloggers/{user}')
     def edit_blogger(user: str, body: BloggerEdit, _=Depends(admin)):
-        if not store.execute('UPDATE bloggers SET display_name=?,note=? WHERE user=?', (body.display_name, body.note, user)):
+        fields = body.model_dump(exclude_none=True)
+        if not fields:
+            raise ValueError('没有要更新的内容')
+        if not store.execute('UPDATE bloggers SET '+','.join(k+'=?' for k in fields)+' WHERE user=?', [*fields.values(),user]):
             raise HTTPException(404, '博主不存在')
         return {'ok': True}
+
+    @app.get('/api/v1/avatars/{user}')
+    def avatar(user: str, _=Depends(admin)):
+        from .avatars import avatar_file
+        path = avatar_file(store, user)
+        if path:
+            signature = path.read_bytes()[:12]
+            content_type = ('image/png' if signature.startswith(b'\x89PNG') else 'image/gif' if signature.startswith(b'GIF')
+                            else 'image/webp' if signature.startswith(b'RIFF') else 'image/jpeg')
+            return FileResponse(path, media_type=content_type, headers={'Cache-Control':'private, max-age=86400'})
+        # The initial remains usable when an account has no readable avatar.
+        svg = f'<svg xmlns="http://www.w3.org/2000/svg" width="80" height="80"><rect width="80" height="80" rx="40" fill="#e8f5fd"/><text x="40" y="53" text-anchor="middle" font-family="sans-serif" font-size="36" fill="#1d6eaa">{user[0].upper()}</text></svg>'
+        return Response(svg, media_type='image/svg+xml', headers={'Cache-Control':'private, max-age=300'})
 
     @app.get('/api/v1/subscriptions')
     def subscriptions(_=Depends(admin)):
@@ -309,8 +326,9 @@ def create_app(data_dir=None, run_worker=True, runner=None):
 
     @app.get('/api/v1/posts')
     def posts(q: str = '', user: str = '', post: str = '', favorite: bool = False,
-              tag: str = '', kind: str = '', limit: int = 30, offset: int = 0, _=Depends(admin)):
-        return list_posts(store, q, user, post, favorite, tag, kind, limit, offset)
+              tag: str = '', kind: str = '', limit: int = 30, offset: int = 0,
+              order: Literal['random','timeline'] = 'random', seed: str = '', snapshot: float = 0, _=Depends(admin)):
+        return list_posts(store, q, user, post, favorite, tag, kind, limit, offset, order, seed, snapshot)
 
     @app.patch('/api/v1/posts/{identifier}')
     def edit_post(identifier: str, body: PostEdit, _=Depends(admin)):

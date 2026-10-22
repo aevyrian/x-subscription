@@ -107,6 +107,10 @@ class Store:
                                (cadence, next_update(cadence), row['user']))
             if 'scanned_posts' not in {r['name'] for r in db.execute('PRAGMA table_info(tasks)')}:
                 db.execute('ALTER TABLE tasks ADD COLUMN scanned_posts INTEGER NOT NULL DEFAULT 0')
+            blogger_columns = {r['name'] for r in db.execute('PRAGMA table_info(bloggers)')}
+            for name, declaration in (('avatar_url', "TEXT NOT NULL DEFAULT ''"), ('featured', 'INTEGER NOT NULL DEFAULT 0')):
+                if name not in blogger_columns:
+                    db.execute(f'ALTER TABLE bloggers ADD COLUMN {name} {declaration}')
             if not db.execute("SELECT 1 FROM settings WHERE key='all_downloads_v2'").fetchone():
                 db.execute("INSERT INTO settings VALUES ('all_downloads_v2','true')")
                 db.execute("INSERT INTO settings VALUES ('timeout_minutes','0') ON CONFLICT(key) DO UPDATE SET value='0'")
