@@ -48,7 +48,7 @@ dialog{border:0;border-radius:16px;padding:22px;max-width:560px;width:calc(100% 
 .media-grid.count-1 img,.media-grid.count-1 video{display:block;width:auto;height:auto;max-width:100%;max-height:min(70dvh,640px);object-fit:contain;min-height:0;background:transparent}
 .media-grid.count-1 video{background:#101419}.media-grid.count-2,.media-grid.count-3,.media-grid.count-4{height:370px}
 .post-footer{flex-wrap:wrap;margin-top:12px}.post-footer button,.post-footer a{font-size:12px}
-.right-sidebar{position:static;align-self:start;height:auto;overflow:visible;padding:16px 20px 30px 24px}
+.right-sidebar{position:sticky;top:var(--sidebar-top,0px);align-self:start;height:auto;overflow:visible;padding:16px 20px 30px 24px}
 .right-sidebar>.search{position:static;border:0;padding:3px 16px;background:#f2f5f7}
 .side-panel{margin-top:24px;border-color:var(--line);padding:0;overflow:hidden}.side-heading{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:18px 18px 10px}
 .side-heading h2{font-size:18px;margin:0}.side-heading .text-button{font-size:12px;white-space:nowrap}
@@ -58,7 +58,6 @@ dialog{border:0;border-radius:16px;padding:22px;max-width:560px;width:calc(100% 
 .star-button{color:var(--muted)}.star-button.selected{color:#d99b00}.star-button.selected .icon{fill:#ffd75e}
 .person-header h3{min-width:0;overflow-wrap:anywhere;margin:0}.person-info .actions{gap:6px}
 @media(min-width:2400px){
-  .shell.archive-view{width:min(94vw,2160px);grid-template-columns:280px minmax(0,1480px) 400px}
   .topbar{min-height:94px;padding:18px 36px}.topbar h1{font-size:28px}.topbar small{font-size:16px}
   .sidebar nav button{font-size:24px;padding:15px 18px}.sidebar nav .icon{width:30px;height:30px}.brand{font-size:42px}.brand span{font-size:19px}.compose-button{font-size:21px;padding:16px}
   .post-card{padding:30px 36px 20px;gap:18px}.post-card>.avatar{width:52px;height:52px}.post-text{font-size:21px;line-height:1.75;max-width:1000px}.author-name{font-size:20px}.author-meta{font-size:17px}.post-footer button,.post-footer a{font-size:16px}.post-footer .icon{width:23px;height:23px}
@@ -85,44 +84,47 @@ dialog{border:0;border-radius:16px;padding:22px;max-width:560px;width:calc(100% 
   .settings-nav button{min-width:0;flex:1;padding:14px 6px}
 }
 
-body{background:#f4f6f8}main{background:#fff}.post-card:hover{background:#f6f8fa}.right-sidebar .side-panel{background:#fff;border-color:#dfe5ea}.sidebar nav button:hover{background:#e2e8ed}.search{background:#eaf0f4}.right-sidebar>.search{background:#e6edf2}.search input::placeholder{color:#526271;opacity:1}.media-grid{border-color:#cbd5de;background:#f2f4f6}.media-grid.count-1{background:transparent}.media-grid.count-1 video{object-fit:contain}
+body{background:#fff}main{background:#fff}.post-card:hover{background:#fafbfc}.right-sidebar .side-panel{background:#f8fafb;border-color:#e4e9ed}.sidebar nav button:hover{background:#edf1f4}.search{background:#eff3f5}.right-sidebar>.search{background:#eff3f5}.search input::placeholder{color:#526271;opacity:1}.media-grid{border-color:#d7dfe5;background:#f2f4f6}.media-grid.count-1{background:transparent;margin-inline:auto}.media-grid.count-1 video{object-fit:contain}
 #feed-order{width:auto;max-width:160px;padding:8px 28px 8px 10px;border-radius:9px;font-size:12px;border-color:#cbd5de;background:#fff;cursor:pointer}
 .feed-toolbar{flex-wrap:wrap}.feed-toolbar .feed-tabs{max-width:300px}.feed-tools{gap:4px}.feed-tools button{white-space:nowrap}
 .plan-toolbar{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:18px 22px;border-bottom:1px solid var(--line);background:#f7f9fb}.plan-toolbar .check-label{margin:0;color:var(--ink)}.plan-toolbar .check-label input{accent-color:var(--blue)}.plan-header>div{min-width:0}.plan-header h3{overflow-wrap:anywhere}.plan-header small{font-size:12px}.plan-avatar{position:relative;flex-shrink:0;padding-bottom:8px}.plan-avatar .star-button{position:absolute;right:-6px;top:26px;width:26px;height:26px;background:#fff;border:1px solid #d2dce4;padding:4px;box-shadow:0 1px 4px #0f141915}.plan-avatar .star-button .icon{width:16px;height:16px}.plan-avatar .star-button.selected{background:#fff9df;border-color:#e3c168;color:#916500}.plan-avatar .star-button.selected .icon{fill:#f7c94d}
-@media(min-width:1600px) and (max-width:2399px){.shell.archive-view{width:min(94vw,1520px);grid-template-columns:240px minmax(0,940px) 340px}.media-grid.count-1 img,.media-grid.count-1 video{max-height:min(74dvh,800px)}}
 @media(min-width:2400px){.shell:not(.archive-view){width:min(94vw,1960px);max-width:none;grid-template-columns:280px minmax(0,1280px) 400px}.shell.settings-view{grid-template-columns:280px minmax(0,1fr)}.plan-row,.person-row,.task-card{padding:26px 30px;gap:18px}.plan-info h3,.person-info h3,.task-header strong{font-size:20px}.plan-info p,.person-info p,.task-result{font-size:18px}.plan-header small,.task-meta{font-size:15px}.actions button,.actions a{font-size:15px}.inline-select{font-size:16px}.plan-avatar>.avatar{width:50px;height:50px}.plan-avatar .star-button{top:34px}.plan-toolbar .check-label{font-size:17px}.sidebar-bottom strong{font-size:18px}.sidebar-bottom small{font-size:14px}#feed-order{font-size:15px;max-width:210px;padding:11px 32px 11px 14px}.right-sidebar{padding:20px 26px 36px 28px}.plan-toolbar{padding:22px 30px}}
 @media(max-width:600px){.feed-toolbar .feed-tabs{flex:1 1 100%;max-width:none}.feed-tools{width:100%;justify-content:flex-end;padding:0 4px 10px}.feed-tools .compact-featured{margin-right:auto}#feed-order{font-size:11px;max-width:142px;padding:7px 24px 7px 9px}.plan-toolbar{padding:14px;gap:8px}.plan-toolbar .check-label{font-size:13px}.plan-toolbar .inline-select{min-width:0;max-width:148px}.plan-header{align-items:flex-start}.plan-header>.inline-select{min-width:0;max-width:142px}.plan-row{gap:14px}}
 
 @media(min-width:1600px){.detail-dialog{max-width:1160px}.detail-media img,.detail-media video{max-height:78dvh}}
 @media(min-width:2400px){.detail-dialog{max-width:1840px;padding:30px}.detail-text{font-size:20px}.detail-dialog .dialog-heading h2{font-size:25px}.detail-actions button,.detail-actions a{font-size:17px}}
 
-/* A 4K screen at 200% scaling has a 1920px CSS viewport. */
+/* Keep reading width bounded even when a high-density screen has room to spare. */
+@media(min-width:601px){.sidebar{align-self:start;height:auto;min-height:100dvh;top:var(--sidebar-top,0px)}}
 @media(min-width:1600px){
-  .shell.archive-view,.shell:has([data-nav="subscriptions"].active){width:calc(100% - 48px);max-width:none;grid-template-columns:224px minmax(0,1fr) 288px}
+  .shell.archive-view,.shell:has([data-nav="subscriptions"].active){width:min(calc(100% - 64px),1640px);max-width:none;grid-template-columns:260px minmax(0,1040px) 340px}
   .sidebar nav button{font-size:22px}.compose-button{font-size:19px}
-  .topbar{min-height:84px}.topbar h1{font-size:26px}.topbar small{font-size:14px}
-  .post-card{padding:26px 30px 16px;gap:16px}.post-card>.avatar{width:50px;height:50px}
-  .post-text{font-size:20px;line-height:1.75;max-width:1320px}.author-name{font-size:19px}.author-meta{font-size:16px}
+  .topbar{min-height:78px}.topbar h1{font-size:25px}.topbar small{font-size:13px}
+  .post-card{padding:24px 26px 16px;gap:14px}.post-card>.avatar{width:48px;height:48px}
+  .post-text{font-size:19px;line-height:1.7;max-width:100%}.author-name{font-size:18px}.author-meta{font-size:15px}
   .post-footer button,.post-footer a{font-size:14px}.feed-tabs button{font-size:16px}
-  .media-grid.count-1 img,.media-grid.count-1 video{max-height:min(86dvh,1100px)}
-  .media-grid.count-2,.media-grid.count-3,.media-grid.count-4{height:min(74dvh,680px);max-height:none}
-  .plan-row{padding:26px 30px;gap:18px}.plan-info h3{font-size:21px}.plan-info p{font-size:17px}.plan-header small{font-size:15px}
-  .plan-info .actions button,.plan-info .actions a{font-size:15px}.plan-row .inline-select,.plan-toolbar .inline-select{font-size:16px}
-  .plan-avatar>.avatar{width:54px;height:54px}.plan-avatar .star-button{width:30px;height:30px;top:36px}.plan-avatar .star-button .icon{width:19px;height:19px}
-  .plan-toolbar{padding:20px 30px}.plan-toolbar .check-label{font-size:17px}
-  .detail-dialog{max-width:min(92vw,2400px)}.detail-text{font-size:20px}.detail-media img,.detail-media video{max-height:86dvh}
+  .media-grid.count-1 img,.media-grid.count-1 video{max-height:min(80dvh,880px)}
+  .media-grid.count-2,.media-grid.count-3,.media-grid.count-4{height:min(68dvh,620px);max-height:none}
+  .plan-row{padding:24px 26px;gap:18px}.plan-info h3{font-size:20px}.plan-info p{font-size:16px}.plan-header small{font-size:14px}
+  .plan-info .actions button,.plan-info .actions a{font-size:14px}.plan-row .inline-select,.plan-toolbar .inline-select{font-size:15px}
+  .plan-avatar>.avatar{width:50px;height:50px}.plan-avatar .star-button{width:30px;height:30px;top:32px}.plan-avatar .star-button .icon{width:19px;height:19px}
+  .plan-toolbar{padding:18px 26px}.plan-toolbar .check-label{font-size:16px}
+  .side-person strong{font-size:15px}.side-person small{font-size:12px}.side-person .avatar{width:42px;height:42px}
+  .detail-dialog{max-width:min(92vw,1640px)}.detail-text{font-size:20px}.detail-media img,.detail-media video{max-height:86dvh}
 }
 @media(min-width:2400px){
-  .shell.archive-view,.shell:has([data-nav="subscriptions"].active){width:min(calc(100% - 96px),3264px);grid-template-columns:320px minmax(0,1fr) 400px}
-  .sidebar nav button{font-size:29px}.compose-button{font-size:25px}.sidebar-bottom strong{font-size:21px}.sidebar-bottom small{font-size:17px}
-  .topbar{min-height:112px}.topbar h1{font-size:36px}.topbar small{font-size:20px}.topbar .icon-button{width:46px;height:46px}
-  .post-card{padding:36px 42px 24px;gap:22px}.post-card>.avatar{width:68px;height:68px}
-  .post-text{font-size:28px;max-width:1720px}.author-name{font-size:26px}.author-meta{font-size:22px}.post-footer button,.post-footer a{font-size:20px}
-  .feed-tabs button{font-size:22px;padding:24px}.feed-tools button,#feed-order{font-size:20px}.feed-toolbar .feed-tabs{max-width:440px}
-  .media-grid.count-1 img,.media-grid.count-1 video{max-height:min(86dvh,1560px)}
-  .media-grid.count-2,.media-grid.count-3,.media-grid.count-4{height:min(72dvh,1080px)}
-  .plan-row{padding:34px 42px;gap:24px}.plan-info h3{font-size:28px}.plan-info p{font-size:23px}.plan-header small{font-size:20px}
-  .plan-info .actions button,.plan-info .actions a,.plan-row .inline-select,.plan-toolbar .inline-select{font-size:21px}
-  .plan-avatar>.avatar{width:70px;height:70px}.plan-avatar .star-button{width:36px;height:36px;top:48px}.plan-avatar .star-button .icon{width:23px;height:23px}
-  .plan-toolbar .check-label{font-size:23px}.plan-toolbar{padding:28px 42px}.detail-text{font-size:28px}
+  .shell.archive-view,.shell:has([data-nav="subscriptions"].active){width:min(calc(100% - 96px),2480px);grid-template-columns:340px minmax(0,1700px) 440px}
+  .sidebar nav button{font-size:28px}.compose-button{font-size:24px}.sidebar-bottom strong{font-size:20px}.sidebar-bottom small{font-size:16px}
+  .topbar{min-height:104px}.topbar h1{font-size:32px}.topbar small{font-size:18px}.topbar .icon-button{width:44px;height:44px}
+  .post-card{padding:32px 38px 22px;gap:20px}.post-card>.avatar{width:62px;height:62px}
+  .post-text{font-size:26px}.author-name{font-size:24px}.author-meta{font-size:20px}.post-footer button,.post-footer a{font-size:18px}
+  .feed-tabs button{font-size:20px;padding:22px}.feed-tools button,#feed-order{font-size:18px}.feed-toolbar .feed-tabs{max-width:400px}
+  .media-grid.count-1 img,.media-grid.count-1 video{max-height:min(80dvh,1440px)}
+  .media-grid.count-2,.media-grid.count-3,.media-grid.count-4{height:min(68dvh,1000px)}
+  .plan-row{padding:30px 38px;gap:22px}.plan-info h3{font-size:26px}.plan-info p{font-size:21px}.plan-header small{font-size:18px}
+  .plan-info .actions button,.plan-info .actions a,.plan-row .inline-select,.plan-toolbar .inline-select{font-size:19px}
+  .plan-avatar>.avatar{width:64px;height:64px}.plan-avatar .star-button{width:34px;height:34px;top:42px}.plan-avatar .star-button .icon{width:22px;height:22px}
+  .plan-toolbar .check-label{font-size:21px}.plan-toolbar{padding:24px 38px}
+  .side-person strong{font-size:18px}.side-person small{font-size:15px}.side-person .avatar{width:50px;height:50px}
+  .detail-dialog{max-width:min(92vw,2200px)}.detail-text{font-size:26px}
 }

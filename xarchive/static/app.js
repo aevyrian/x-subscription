@@ -140,6 +140,24 @@ $('logout').onclick=async()=>{try{await api('/auth/logout','POST');showAuth(fals
 $('previous').onclick=()=>navigate(state.view,{...filters(),offset:Math.max(0,state.offset-(state.view==='tasks'?50:30))});
 $('next').onclick=()=>navigate(state.view,{...filters(),offset:state.offset+(state.view==='tasks'?50:30)});
 window.addEventListener('popstate',()=>route().catch(handleError));
+// Tall sidebars travel with the page until either edge reaches the viewport.
+const sidebars=[...document.querySelectorAll('.sidebar,.right-sidebar')].map(element=>({element,top:0}));
+let sidebarScrollY=window.scrollY,sidebarFrame=0;
+function positionSidebars(){
+  sidebarFrame=0;
+  const y=Math.max(0,window.scrollY),delta=y-sidebarScrollY;
+  sidebarScrollY=y;
+  for(const sidebar of sidebars){
+    const minimum=Math.min(0,window.innerHeight-sidebar.element.offsetHeight);
+    sidebar.top=Math.max(minimum,Math.min(0,sidebar.top-delta));
+    sidebar.element.style.setProperty('--sidebar-top',`${sidebar.top}px`);
+  }
+}
+function scheduleSidebars(){if(!sidebarFrame)sidebarFrame=requestAnimationFrame(positionSidebars);}
+const sidebarResize=new ResizeObserver(scheduleSidebars);
+sidebars.forEach(({element})=>sidebarResize.observe(element));
+window.addEventListener('scroll',scheduleSidebars,{passive:true});
+window.addEventListener('resize',scheduleSidebars);
 $('detail-dialog').addEventListener('close',()=>{$('detail-content').querySelectorAll('video').forEach(v=>v.pause());});
 setInterval(async()=>{if($('shell').hidden||document.hidden)return;try{await overview();if(state.view==='tasks'&&!document.querySelector('dialog[open]'))await route();}catch{}},5000);
 (async()=>{try{const auth=await api('/auth');if(auth.logged_in)await enter();else showAuth(auth.setup_required);}catch(error){showAuth(false);$('auth-error').textContent=error.message;}})();
