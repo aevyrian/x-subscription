@@ -3,8 +3,8 @@ const $=id=>document.getElementById(id);
 const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const paths={home:'M3 10.5 12 3l9 7.5V21h-6v-7H9v7H3z',bookmark:'M6 3h12v18l-6-4-6 4z',users:'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M16 4a4 4 0 0 1 0 8M22 21v-2a4 4 0 0 0-3-3.87M13 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0',calendar:'M8 2v4M16 2v4M3 10h18M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2M8 14h3M8 18h6',download:'M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5',settings:'m9 3-.6 2.3-2 .9-2.1-.7-2 3.5 1.7 1.6v2.8l-1.7 1.6 2 3.5 2.1-.7 2 .9L9 21h6l.6-2.3 2-.9 2.1.7 2-3.5-1.7-1.6v-2.8l1.7-1.6-2-3.5-2.1.7-2-.9L15 3z M15.5 12a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0',plus:'M12 5v14M5 12h14',close:'m6 6 12 12M6 18 18 6',search:'M21 21l-5-5M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0',refresh:'M21 5v5h-5M3 19v-5h5M5 8a8 8 0 0 1 13-3l3 5M3 14l3 5a8 8 0 0 0 13-3',logout:'M9 4H4v16h5M10 12h11m-4-4 4 4-4 4',more:'M5 12h.01M12 12h.01M19 12h.01',comment:'M21 11.5a8.5 8.5 0 0 1-8.5 8.5H4l1.8-4A8.5 8.5 0 1 1 21 11.5z',external:'M14 3h7v7M21 3 10 14M10 3H3v18h18v-7',check:'m5 12 4 4L20 5',chevron:'m9 5 7 7-7 7',image:'M3 3h18v18H3zM3 17l6-7 4 4 3-3 5 6M7 7h.01'};
 function icon(name){return `<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${paths[name]||paths.more}"/></svg>`;}
-document.querySelectorAll('[data-icon]').forEach(n=>n.innerHTML=icon(n.dataset.icon));
 paths.star='m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-3-5.6 3 1.1-6.2L3 9.6l6.2-.9z';
+document.querySelectorAll('[data-icon]').forEach(n=>n.innerHTML=icon(n.dataset.icon));
 function avatar(user,name=''){return `<span class="avatar"><img src="/api/v1/avatars/${encodeURIComponent(user)}" alt="${esc(name||user)} 的头像" loading="lazy" decoding="async"></span>`;}
 let feedSeed=Math.random().toString(36).slice(2),feedSnapshot=0;
 const labels={archive:'首页',favorites:'书签',bloggers:'博主',subscriptions:'更新计划',tasks:'下载',settings:'设置'};
@@ -26,12 +26,11 @@ function showAuth(setup){setupRequired=setup;$('shell').hidden=true;$('auth-scre
 async function enter(){settings=await api('/settings');$('auth-screen').hidden=true;$('shell').hidden=false;$('password').value='';await route();await overview();}
 async function overview(){
   const [data,people]=await Promise.all([api('/stats'),api('/bloggers')]);
-  $('overview').textContent=`${data.posts} 帖子 · ${data.media} 图片和视频`;
+  $('overview').textContent=`${data.posts.toLocaleString()} 篇帖子 · 随机浏览`;
   $('queue-badge').textContent=data.active_tasks;$('queue-badge').hidden=!data.active_tasks;
-  $('side-summary').textContent=`已保存 ${data.posts} 篇帖子，来自 ${data.bloggers} 位博主。`;
+  $('side-summary').textContent=`${data.bloggers.toLocaleString()} 位博主 · ${data.media.toLocaleString()} 份图片与视频`;
   const selected=people.items.filter(b=>b.featured);
-  $('featured-bloggers').innerHTML=selected.length?selected.slice(0,16).map(b=>`<button class="featured-chip" data-action="user" data-user="${esc(b.user)}">${avatar(b.user,b.display_name)}<span>${esc(b.display_name||b.user)}</span></button>`).join(''):'<button class="text-button" data-action="pick-featured">'+icon('star')+' 挑选你的精选博主</button>';
-  $('side-bloggers').innerHTML=selected.slice(0,8).map(b=>`<div class="side-person">${avatar(b.user,b.display_name)}<div><strong>${esc(b.display_name||b.user)}</strong><small>@${esc(b.user)}</small></div><button class="icon-button" data-action="user" data-user="${esc(b.user)}" aria-label="查看 ${esc(b.user)} 的归档">${icon('chevron')}</button></div>`).join('')||'<p class="muted">在博主页点亮星标，让喜欢的博主留在这里。</p>';
+  $('side-bloggers').innerHTML=selected.slice(0,6).map(b=>`<button class="side-person" data-action="user" data-user="${esc(b.user)}">${avatar(b.user,b.display_name)}<span class="side-person-info"><strong>${esc(b.display_name||b.user)}</strong><small>@${esc(b.user)}</small></span>${icon('chevron')}</button>`).join('')||'<p class="muted">在博主页点亮星标，让喜欢的博主留在这里。</p>';
 }
 function readRoute(){const p=new URLSearchParams(location.search),view=p.get('view')||'archive';return {view:labels[view]?view:'archive',user:p.get('user')||'',post:p.get('post')||'',q:p.get('q')||'',tag:p.get('tag')||'',kind:p.get('kind')||'',section:p.get('section')||'account',featured:p.get('featured')==='1',offset:Math.max(0,Number(p.get('offset'))||0)};}
 function navigate(view,values={}){const p=new URLSearchParams();if(view!=='archive')p.set('view',view);for(const[k,v]of Object.entries(values))if(v)p.set(k,String(v));history.pushState(null,'','/'+(p.size?'?'+p:''));route().catch(handleError);window.scrollTo(0,0);}
@@ -40,7 +39,7 @@ async function route(){
   state=readRoute();const sequence=++renderSequence,archive=['archive','favorites'].includes(state.view);
   $('shell').classList.toggle('archive-view',archive);$('content').classList.toggle('archive-feed',archive);$('shell').classList.toggle('settings-view',state.view==='settings');$('page-title').textContent=labels[state.view];
   document.querySelectorAll('[data-nav]').forEach(b=>b.classList.toggle('active',b.dataset.nav===state.view));
-  $('composer').hidden=!archive;$('archive-filters').hidden=!archive;$('pagination').hidden=true;$('filter-context').hidden=true;
+  $('archive-filters').hidden=!archive;$('pagination').hidden=true;$('filter-context').hidden=true;
   $('search').value=state.q;document.querySelectorAll('[data-kind]').forEach(b=>b.classList.toggle('active',b.dataset.kind===state.kind));
   const clear=state.user||state.post||state.tag||state.q||state.kind;$('clear-filters').hidden=!clear;
   if(archive&&clear){$('filter-context').hidden=false;$('filter-context').textContent=[state.user&&'@'+state.user,state.post&&'单条帖子',state.tag&&'#'+state.tag,state.q&&'搜索：'+state.q].filter(Boolean).join(' · ');}
