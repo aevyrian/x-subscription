@@ -96,6 +96,7 @@ class Store:
                 CREATE TABLE IF NOT EXISTS media (
                     id INTEGER PRIMARY KEY, post_id TEXT NOT NULL REFERENCES posts(id),
                     path TEXT NOT NULL UNIQUE, kind TEXT NOT NULL, size INTEGER NOT NULL);
+                CREATE INDEX IF NOT EXISTS media_post ON media(post_id,kind);
                 CREATE TABLE IF NOT EXISTS sessions (digest TEXT PRIMARY KEY, expires REAL NOT NULL);
                 CREATE TABLE IF NOT EXISTS clients (
                     id TEXT PRIMARY KEY, name TEXT NOT NULL, digest TEXT NOT NULL UNIQUE, created REAL NOT NULL);

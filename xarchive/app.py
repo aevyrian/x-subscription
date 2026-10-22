@@ -304,6 +304,7 @@ def create_app(data_dir=None, run_worker=True, runner=None):
     def settings(_=Depends(admin)):
         import gallery_dl.version
         return {'cookie_configured': bool(store.setting('x_cookies')),
+                'legacy_attached': bool(store.legacy),
                 'default_schedule': store.setting('default_schedule', 'monthly'),
                 'engine_version': gallery_dl.version.__version__, 'data_dir': str(store.root)}
 

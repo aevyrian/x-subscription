@@ -66,6 +66,7 @@ class Engine:
                 'base-directory': str(self.store.downloads), 'directory': [task['user']],
                 'filename': '{tweet_id}_{num}.{extension}',
                 'archive': str(self.store.config / 'gallery-history.sqlite3'),
+                'proxy': self.store.setting('x_proxy'),
                 'retries': 2, 'timeout': 30,
                 'postprocessors': [{'name': 'metadata', 'event': 'post', 'filename': '{tweet_id}.json'}],
                 'twitter': {'cookies': self.store.setting('x_cookies', {}), 'text-tweets': True,

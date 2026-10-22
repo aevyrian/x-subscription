@@ -59,7 +59,9 @@ class ProfileFeedTests(unittest.TestCase):
         with closing(sqlite3.connect(history)) as db, db:
             db.execute('CREATE TABLE archive(entry TEXT PRIMARY KEY)');db.execute("INSERT INTO archive VALUES ('twitter_123_1')")
         favorites=base/'favorites.json';favorites.write_text('["Example"]')
-        result=import_legacy(self.store,base,subs,history,favorites)
+        config=base/'config.json';config.write_text(json.dumps({'extractor':{'proxy':'http://proxy.example:7890'}}))
+        result=import_legacy(self.store,base,subs,history,favorites,config=config)
+        self.assertEqual(self.store.setting('x_proxy'),'http://proxy.example:7890')
         self.assertEqual(result['totals'],{'posts':1,'media':1,'bloggers':2,'subscriptions':2})
         self.assertEqual(self.store.query('SELECT avatar_url,featured FROM bloggers WHERE user=?',('example',))[0],{'avatar_url':url,'featured':1})
         self.assertEqual({s['user']:(s['schedule'],s['enabled']) for s in self.store.query('SELECT * FROM subscriptions')},{'example':('weekly',1),'other':('once',0)})
@@ -67,6 +69,8 @@ class ProfileFeedTests(unittest.TestCase):
         self.assertTrue((folder/'Example_123.json').exists())
         self.assertEqual(safe_file(self.store,'@legacy/Example/123_1.jpg').read_bytes(),b'fixture-image')
         self.assertFalse(any(self.store.downloads.iterdir()))
+        with self.assertRaises(ValueError):
+            safe_file(self.store,'@legacy/../data/config/archive.sqlite3')
         self.assertEqual(self.store.query('SELECT count(*) n FROM tasks')[0]['n'],0)
 
     def test_avatar_validation_and_cached_local_file(self):

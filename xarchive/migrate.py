@@ -11,12 +11,18 @@ from .library import index_folder
 from .store import Store, SCHEDULES, next_update, target
 
 
-def import_legacy(store, media, subscriptions=None, history=None, favorites=None, avatars=None):
+def import_legacy(store, media, subscriptions=None, history=None, favorites=None, avatars=None, config=None):
     media = Path(media).resolve()
     if not media.is_dir() or media == store.downloads:
         raise ValueError('旧媒体目录不可用或与新目录相同')
     store.legacy = media
     counts = {'posts':0, 'media':0, 'subscriptions':0, 'invalid_subscriptions':0}
+    if config and Path(config).is_file() and not store.setting('x_proxy'):
+        settings = json.loads(Path(config).read_text(encoding='utf-8'))
+        extractor = settings.get('extractor',{})
+        proxy = extractor.get('twitter',{}).get('proxy') or extractor.get('proxy') or settings.get('proxy')
+        if proxy:
+            store.set_setting('x_proxy',proxy)
     for source_folder in sorted(media.iterdir()):
         if not source_folder.is_dir() or source_folder.is_symlink():
             continue
@@ -83,8 +89,9 @@ def main():
     parser.add_argument('--history')
     parser.add_argument('--favorites')
     parser.add_argument('--avatars')
+    parser.add_argument('--config')
     args = parser.parse_args()
-    print(json.dumps(import_legacy(Store(args.data),args.media,args.subscriptions,args.history,args.favorites,args.avatars),ensure_ascii=False))
+    print(json.dumps(import_legacy(Store(args.data),args.media,args.subscriptions,args.history,args.favorites,args.avatars,args.config),ensure_ascii=False))
 
 
 if __name__ == '__main__':
