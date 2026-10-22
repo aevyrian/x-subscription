@@ -11,7 +11,7 @@ from fastapi.testclient import TestClient
 
 from xarchive.app import create_app
 from xarchive.avatars import avatar_file, avatar_url_ok
-from xarchive.library import index_folder, list_posts
+from xarchive.library import safe_file, list_posts
 from xarchive.migrate import import_legacy
 from xarchive.store import Store
 
@@ -65,7 +65,8 @@ class ProfileFeedTests(unittest.TestCase):
         self.assertEqual({s['user']:(s['schedule'],s['enabled']) for s in self.store.query('SELECT * FROM subscriptions')},{'example':('weekly',1),'other':('once',0)})
         self.assertEqual(import_legacy(self.store,base,subs,history,favorites)['posts'],0)
         self.assertTrue((folder/'Example_123.json').exists())
-        self.assertEqual((self.store.downloads/'example/123_1.jpg').read_bytes(),b'fixture-image')
+        self.assertEqual(safe_file(self.store,'@legacy/Example/123_1.jpg').read_bytes(),b'fixture-image')
+        self.assertFalse(any(self.store.downloads.iterdir()))
         self.assertEqual(self.store.query('SELECT count(*) n FROM tasks')[0]['n'],0)
 
     def test_avatar_validation_and_cached_local_file(self):

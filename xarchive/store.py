@@ -1,4 +1,5 @@
 import json
+import os
 import re
 import sqlite3
 import time
@@ -59,6 +60,7 @@ class Store:
         self.root = Path(root).resolve()
         self.config = self.root / 'config'
         self.downloads = self.root / 'downloads'
+        self.legacy = Path(os.environ['XARCHIVE_LEGACY_MEDIA']).resolve() if os.environ.get('XARCHIVE_LEGACY_MEDIA') else None
         for p in (self.config, self.downloads):
             p.mkdir(parents=True, exist_ok=True)
         self.path = self.config / 'archive.sqlite3'

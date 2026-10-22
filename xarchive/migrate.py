@@ -1,22 +1,22 @@
 """Import legacy media and subscriptions without modifying their source."""
 import argparse
+import hashlib
 import json
-import os
-import re
-import shutil
 import sqlite3
+import shutil
 from contextlib import closing
 from pathlib import Path
 
-from .library import KINDS, index_folder
+from .library import index_folder
 from .store import Store, SCHEDULES, next_update, target
 
 
-def import_legacy(store, media, subscriptions=None, history=None, favorites=None):
+def import_legacy(store, media, subscriptions=None, history=None, favorites=None, avatars=None):
     media = Path(media).resolve()
     if not media.is_dir() or media == store.downloads:
         raise ValueError('旧媒体目录不可用或与新目录相同')
-    counts = {'linked_files':0, 'copied_files':0, 'posts':0, 'media':0, 'subscriptions':0, 'invalid_subscriptions':0}
+    store.legacy = media
+    counts = {'posts':0, 'media':0, 'subscriptions':0, 'invalid_subscriptions':0}
     for source_folder in sorted(media.iterdir()):
         if not source_folder.is_dir() or source_folder.is_symlink():
             continue
@@ -24,38 +24,7 @@ def import_legacy(store, media, subscriptions=None, history=None, favorites=None
             user = target(source_folder.name)['user']
         except ValueError:
             continue
-        destination = store.downloads / user
-        destination.mkdir(exist_ok=True)
-        # Preserve sidecars too; only tweet metadata filenames need normalization.
-        for source in source_folder.rglob('*'):
-            if not source.is_file() or source.is_symlink() or not source.resolve().is_relative_to(media):
-                continue
-            relative = source.relative_to(source_folder)
-            name = relative
-            if len(relative.parts) == 1 and source.suffix == '.json':
-                try:
-                    identifier = str(json.loads(source.read_text(encoding='utf-8'))['tweet_id'])
-                    if not re.fullmatch(r'\d{1,25}',identifier):
-                        continue
-                    name = Path(identifier + '.json')
-                except (ValueError, KeyError, TypeError, OSError):
-                    continue
-            path = destination / name
-            path.parent.mkdir(parents=True, exist_ok=True)
-            if path.exists():
-                if source.suffix.lower() != '.json' and path.stat().st_size != source.stat().st_size:
-                    raise ValueError('迁移目标存在不同内容的同名文件：'+str(path))
-                continue
-            if source.suffix.lower() in KINDS:
-                try:
-                    os.link(source, path)
-                    counts['linked_files'] += 1
-                    continue
-                except OSError:
-                    pass
-            shutil.copy2(source, path)
-            counts['copied_files'] += 1
-        posts, files = index_folder(store, user)
+        posts, files = index_folder(store, source_folder.name, legacy=True)
         counts['posts'] += posts
         counts['media'] += files
     if subscriptions:
@@ -89,6 +58,17 @@ def import_legacy(store, media, subscriptions=None, history=None, favorites=None
         with closing(sqlite3.connect(history)) as source, closing(sqlite3.connect(store.config / 'gallery-history.sqlite3')) as destination, destination:
             destination.execute('CREATE TABLE IF NOT EXISTS archive (entry TEXT PRIMARY KEY) WITHOUT ROWID')
             destination.executemany('INSERT OR IGNORE INTO archive VALUES (?)', source.execute('SELECT entry FROM archive'))
+    if avatars and Path(avatars).is_dir():
+        cached = {p.stem.lower():p for p in Path(avatars).iterdir() if p.is_file() and not p.is_symlink() and p.suffix.lower() in ('.jpg','.jpeg','.png','.webp','.gif')}
+        folder = store.config / 'avatars'
+        folder.mkdir(exist_ok=True)
+        for row in store.query("SELECT user,avatar_url FROM bloggers WHERE avatar_url!=''"):
+            source = cached.get(row['user'])
+            if source:
+                name = row['user']+'-'+hashlib.sha256(row['avatar_url'].encode()).hexdigest()[:16]+'.image'
+                destination = folder / name
+                if not destination.exists():
+                    shutil.copyfile(source,destination)
     with store.connect() as db:
         assert db.execute('PRAGMA foreign_key_check').fetchall() == []
     counts['totals'] = {t:store.query(f'SELECT count(*) n FROM {t}')[0]['n'] for t in ('posts','media','bloggers','subscriptions')}
@@ -102,8 +82,9 @@ def main():
     parser.add_argument('--subscriptions')
     parser.add_argument('--history')
     parser.add_argument('--favorites')
+    parser.add_argument('--avatars')
     args = parser.parse_args()
-    print(json.dumps(import_legacy(Store(args.data),args.media,args.subscriptions,args.history,args.favorites),ensure_ascii=False))
+    print(json.dumps(import_legacy(Store(args.data),args.media,args.subscriptions,args.history,args.favorites,args.avatars),ensure_ascii=False))
 
 
 if __name__ == '__main__':

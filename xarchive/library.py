@@ -12,15 +12,24 @@ KINDS = {'.jpg': 'image', '.jpeg': 'image', '.png': 'image', '.webp': 'image',
 
 
 def safe_file(store, relative):
-    path = (store.downloads / relative).resolve()
-    if not path.is_relative_to(store.downloads) or not path.is_file():
+    relative = str(relative)
+    legacy = relative.startswith('@legacy/')
+    root = store.legacy if legacy else store.downloads
+    if root is None:
+        raise ValueError('旧归档只读卷未挂载')
+    path = (root / (relative[8:] if legacy else relative)).resolve()
+    if not path.is_relative_to(root) or not path.is_file():
         raise ValueError('归档文件不存在')
     return path
 
 
-def index_folder(store, user):
-    folder = store.downloads / user
-    if not folder.resolve().is_relative_to(store.downloads):
+def index_folder(store, user, legacy=False):
+    root = store.legacy if legacy else store.downloads
+    if root is None:
+        raise ValueError('旧归档只读卷未挂载')
+    folder = root / user
+    prefix = '@legacy/' if legacy else ''
+    if not folder.resolve().is_relative_to(root):
         raise ValueError('无效的归档目录')
     if not folder.is_dir():
         return 0, 0
@@ -34,13 +43,14 @@ def index_folder(store, user):
             media_by_post.setdefault(match[1], []).append(path)
     with store.connect() as db:
         for meta in files:
-            if not re.fullmatch(r'\d{1,25}\.json', meta.name):
+            match = re.fullmatch(r'(?:[A-Za-z0-9_]{1,50}_)?(\d{1,25})\.json', meta.name)
+            if not match:
                 continue
             try:
-                safe_file(store, meta.relative_to(store.downloads))
+                safe_file(store, prefix + meta.relative_to(root).as_posix())
                 data = json.loads(meta.read_text(encoding='utf-8'))
                 identifier = str(data['tweet_id'])
-                if identifier != meta.stem:
+                if identifier != match[1]:
                     continue
                 author = data.get('author') or data.get('user') or {}
                 handle = target(author.get('name') or user)['user']
@@ -62,7 +72,7 @@ def index_folder(store, user):
                        (identifier, handle, name, content, date, f'https://x.com/{handle}/status/{identifier}', time.time()))
             new_posts += not bool(exists)
             for media in media_by_post.get(identifier, []):
-                relative = media.relative_to(store.downloads).as_posix()
+                relative = prefix + media.relative_to(root).as_posix()
                 try:
                     checked = safe_file(store, relative)
                 except ValueError:
