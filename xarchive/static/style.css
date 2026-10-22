@@ -95,3 +95,34 @@ body{background:#f4f6f8}main{background:#fff}.post-card:hover{background:#f6f8fa
 
 @media(min-width:1600px){.detail-dialog{max-width:1160px}.detail-media img,.detail-media video{max-height:78dvh}}
 @media(min-width:2400px){.detail-dialog{max-width:1840px;padding:30px}.detail-text{font-size:20px}.detail-dialog .dialog-heading h2{font-size:25px}.detail-actions button,.detail-actions a{font-size:17px}}
+
+/* A 4K screen at 200% scaling has a 1920px CSS viewport. */
+@media(min-width:1600px){
+  .shell.archive-view,.shell:has([data-nav="subscriptions"].active){width:calc(100% - 48px);max-width:none;grid-template-columns:224px minmax(0,1fr) 288px}
+  .sidebar nav button{font-size:22px}.compose-button{font-size:19px}
+  .topbar{min-height:84px}.topbar h1{font-size:26px}.topbar small{font-size:14px}
+  .post-card{padding:26px 30px 16px;gap:16px}.post-card>.avatar{width:50px;height:50px}
+  .post-text{font-size:20px;line-height:1.75;max-width:1320px}.author-name{font-size:19px}.author-meta{font-size:16px}
+  .post-footer button,.post-footer a{font-size:14px}.feed-tabs button{font-size:16px}
+  .media-grid.count-1 img,.media-grid.count-1 video{max-height:min(86dvh,1100px)}
+  .media-grid.count-2,.media-grid.count-3,.media-grid.count-4{height:min(74dvh,680px);max-height:none}
+  .plan-row{padding:26px 30px;gap:18px}.plan-info h3{font-size:21px}.plan-info p{font-size:17px}.plan-header small{font-size:15px}
+  .plan-info .actions button,.plan-info .actions a{font-size:15px}.plan-row .inline-select,.plan-toolbar .inline-select{font-size:16px}
+  .plan-avatar>.avatar{width:54px;height:54px}.plan-avatar .star-button{width:30px;height:30px;top:36px}.plan-avatar .star-button .icon{width:19px;height:19px}
+  .plan-toolbar{padding:20px 30px}.plan-toolbar .check-label{font-size:17px}
+  .detail-dialog{max-width:min(92vw,2400px)}.detail-text{font-size:20px}.detail-media img,.detail-media video{max-height:86dvh}
+}
+@media(min-width:2400px){
+  .shell.archive-view,.shell:has([data-nav="subscriptions"].active){width:min(calc(100% - 96px),3264px);grid-template-columns:320px minmax(0,1fr) 400px}
+  .sidebar nav button{font-size:29px}.compose-button{font-size:25px}.sidebar-bottom strong{font-size:21px}.sidebar-bottom small{font-size:17px}
+  .topbar{min-height:112px}.topbar h1{font-size:36px}.topbar small{font-size:20px}.topbar .icon-button{width:46px;height:46px}
+  .post-card{padding:36px 42px 24px;gap:22px}.post-card>.avatar{width:68px;height:68px}
+  .post-text{font-size:28px;max-width:1720px}.author-name{font-size:26px}.author-meta{font-size:22px}.post-footer button,.post-footer a{font-size:20px}
+  .feed-tabs button{font-size:22px;padding:24px}.feed-tools button,#feed-order{font-size:20px}.feed-toolbar .feed-tabs{max-width:440px}
+  .media-grid.count-1 img,.media-grid.count-1 video{max-height:min(86dvh,1560px)}
+  .media-grid.count-2,.media-grid.count-3,.media-grid.count-4{height:min(72dvh,1080px)}
+  .plan-row{padding:34px 42px;gap:24px}.plan-info h3{font-size:28px}.plan-info p{font-size:23px}.plan-header small{font-size:20px}
+  .plan-info .actions button,.plan-info .actions a,.plan-row .inline-select,.plan-toolbar .inline-select{font-size:21px}
+  .plan-avatar>.avatar{width:70px;height:70px}.plan-avatar .star-button{width:36px;height:36px;top:48px}.plan-avatar .star-button .icon{width:23px;height:23px}
+  .plan-toolbar .check-label{font-size:23px}.plan-toolbar{padding:28px 42px}.detail-text{font-size:28px}
+}
