@@ -113,7 +113,8 @@ def create_app(data_dir=None, run_worker=True, runner=None):
                 return JSONResponse({'error': '请求过大'}, status_code=413)
             origin = request.headers.get('origin')
             expected = str(request.base_url).rstrip('/')
-            if origin and origin != expected:
+            # Bearer credentials are explicit, not ambient browser cookies; GM requests may carry X's Origin.
+            if origin and origin != expected and not request.headers.get('authorization', '').startswith('Bearer '):
                 return JSONResponse({'error': '不接受跨站网页请求；浮窗请使用连接凭据'}, status_code=403)
         response = await call_next(request)
         response.headers['X-Content-Type-Options'] = 'nosniff'
@@ -345,5 +346,10 @@ def create_app(data_dir=None, run_worker=True, runner=None):
         if filename not in ('app.js', 'style.css'):
             raise HTTPException(404, '文件不存在')
         return FileResponse(STATIC / filename)
+
+    @app.get('/integrations/xarchive.user.js')
+    def userscript():
+        return FileResponse(Path(__file__).resolve().parent / 'integration' / 'xarchive.user.js',
+                            media_type='application/javascript')
 
     return app

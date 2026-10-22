@@ -71,6 +71,7 @@ class CoreTests(unittest.TestCase):
             self.assertIn('拾存', client.get('/').text)
             self.assertEqual(client.get('/static/app.js').status_code, 200)
             self.assertEqual(client.get('/static/archive.sqlite3').status_code, 404)
+            self.assertIn('@grant        GM_xmlhttpRequest', client.get('/integrations/xarchive.user.js').text)
             self.assertEqual(client.get('/api/v1/tasks').status_code, 401)
             self.assertEqual(client.post('/api/v1/auth/setup', json={'password': 'test-only-password'}).status_code, 200)
             self.assertEqual(client.post('/api/v1/auth/setup', json={'password': 'test-only-password'}).status_code, 409)
@@ -78,7 +79,7 @@ class CoreTests(unittest.TestCase):
             token = client.post('/api/v1/clients', json={'name': 'test'}).json()['token']
             client.cookies.clear()
             headers = {'Authorization': 'Bearer ' + token}
-            response = client.post('/api/v1/tasks', json={'url': '@Example'}, headers=headers)
+            response = client.post('/api/v1/tasks', json={'url': '@Example'}, headers={**headers, 'Origin': 'https://x.com'})
             self.assertEqual(response.status_code, 200)
             self.assertEqual(response.json()['task']['user'], 'example')
             self.assertEqual(client.get('/api/v1/clients', headers=headers).status_code, 403)
