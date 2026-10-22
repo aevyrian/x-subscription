@@ -108,6 +108,8 @@ def list_posts(store, q='', user='', post='', favorite=False, tag='', kind='', l
     total = store.query('SELECT COUNT(*) n FROM posts' + clause, args)[0]['n']
     with store.connect() as db:
         ordering = 'length(id) DESC,id DESC'
+        if order == 'oldest':
+            ordering = 'length(id),id'
         if order == 'random':
             db.create_function('shuffle_rank', 1, lambda identifier: hashlib.blake2b((seed[:64] + ':' + identifier).encode(), digest_size=8).hexdigest(), deterministic=True)
             ordering = 'shuffle_rank(id),id'

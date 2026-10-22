@@ -36,6 +36,24 @@ class ProfileFeedTests(unittest.TestCase):
         self.store.execute("INSERT INTO posts(id,user,url,added) VALUES ('new','example','url',?)", (first['snapshot']+1,))
         self.assertEqual(list_posts(self.store,order='random',seed='one',snapshot=first['snapshot'])['total'],70)
 
+    def test_time_sort_and_plan_star_preserve_schedule(self):
+        self.store.subscribe('example','weekly')
+        for identifier in ('10','9','100'):
+            self.store.execute('INSERT INTO posts(id,user,url,added) VALUES (?,?,?,?)',(identifier,'example','url',time.time()))
+        with TestClient(create_app(self.store.root,run_worker=False)) as client:
+            client.post('/api/v1/auth/setup',json={'password':'test-only-password'})
+            for order,expected in [('timeline',['100','10','9']),('oldest',['9','10','100'])]:
+                first=client.get('/api/v1/posts',params={'order':order,'limit':2}).json()
+                second=client.get('/api/v1/posts',params={'order':order,'limit':2,'offset':2,'snapshot':first['snapshot']}).json()
+                self.assertEqual([p['id'] for p in first['items']+second['items']],expected)
+            self.assertEqual(client.get('/api/v1/posts?order=invalid').status_code,422)
+            client.patch('/api/v1/bloggers/example',json={'featured':True,'display_name':'例子'})
+            plan=client.get('/api/v1/subscriptions').json()['items'][0]
+            self.assertEqual((plan['featured'],plan['schedule'],plan['display_name']),(1,'weekly','例子'))
+            client.patch('/api/v1/bloggers/example',json={'featured':False})
+            plan=client.get('/api/v1/subscriptions').json()['items'][0]
+            self.assertEqual((plan['featured'],plan['schedule']),(0,'weekly'))
+
     def test_featured_patch_preserves_name_and_note(self):
         self.store.submit('example')
         self.store.execute("UPDATE bloggers SET display_name='保留名称',note='保留备注'")

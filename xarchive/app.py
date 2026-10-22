@@ -272,7 +272,9 @@ def create_app(data_dir=None, run_worker=True, runner=None):
 
     @app.get('/api/v1/subscriptions')
     def subscriptions(_=Depends(admin)):
-        return {'items': store.query('SELECT * FROM subscriptions ORDER BY user')}
+        return {'items': store.query('''SELECT s.*,COALESCE(b.featured,0) featured,
+                       COALESCE(NULLIF(b.display_name,''),s.user) display_name
+                       FROM subscriptions s LEFT JOIN bloggers b ON b.user=s.user ORDER BY s.user''')}
 
     @app.patch('/api/v1/subscriptions/{user}')
     def edit_subscription(user: str, body: SubscriptionEdit, _=Depends(admin)):
@@ -328,7 +330,7 @@ def create_app(data_dir=None, run_worker=True, runner=None):
     @app.get('/api/v1/posts')
     def posts(q: str = '', user: str = '', post: str = '', favorite: bool = False,
               tag: str = '', kind: str = '', limit: int = 30, offset: int = 0,
-              order: Literal['random','timeline'] = 'random', seed: str = '', snapshot: float = 0, _=Depends(admin)):
+              order: Literal['random','timeline','oldest'] = 'random', seed: str = '', snapshot: float = 0, _=Depends(admin)):
         return list_posts(store, q, user, post, favorite, tag, kind, limit, offset, order, seed, snapshot)
 
     @app.patch('/api/v1/posts/{identifier}')
