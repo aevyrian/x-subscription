@@ -1,0 +1,87 @@
+import tempfile
+import time
+import unittest
+
+from fastapi.testclient import TestClient
+
+from xarchive.app import create_app
+from xarchive.store import Store, target
+from xarchive.worker import DownloadError, Interrupted, Worker
+
+
+class CoreTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.store = Store(self.tmp.name)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_targets(self):
+        self.assertEqual(target('@Example')['url'], 'https://x.com/example/tweets')
+        self.assertEqual(target('https://twitter.com/Test/status/123/photo/1?s=20')['post_id'], '123')
+        for value in ('https://evil.test/a', 'https://x.com@evil.test/a', 'https://x.com/home', 'https://x.com:999/a', '-oexec', 'https://x.com/a/status/no'):
+            with self.assertRaises(ValueError):
+                target(value)
+
+    def test_queue_recovery_cancel_retry(self):
+        job, _ = self.store.submit('@Example')
+        same, duplicate = self.store.submit('https://twitter.com/example/media')
+        self.assertTrue(duplicate)
+        self.assertEqual(job['id'], same['id'])
+        claimed = self.store.claim()
+        self.assertEqual(claimed['attempts'], 1)
+        Store(self.tmp.name).recover()
+        self.assertEqual(self.store.claim()['id'], job['id'])
+        self.store.cancel(job['id'])
+        self.store.finish(claimed, result=(1, 2))
+        self.assertEqual(self.store.query('SELECT status FROM tasks')[0]['status'], 'cancelled')
+        self.store.retry(job['id'])
+        self.assertEqual(self.store.claim()['attempts'], 1)
+
+    def test_worker_failure_backoff_and_success(self):
+        job, _ = self.store.submit('example')
+        def fail(*args):
+            raise DownloadError('网络连接失败')
+        worker = Worker(self.store, fail)
+        worker.run_one()
+        row = self.store.query('SELECT * FROM tasks')[0]
+        self.assertEqual(row['status'], 'retry')
+        self.assertGreater(row['next_run'], time.time())
+        for expected in ('retry', 'failed'):
+            self.store.execute('UPDATE tasks SET next_run=0')
+            worker.run_one()
+            self.assertEqual(self.store.query('SELECT status FROM tasks')[0]['status'], expected)
+        self.store.retry(job['id'])
+        worker.runner = lambda *args: (2, 3)
+        worker.run_one()
+        row = self.store.query('SELECT * FROM tasks')[0]
+        self.assertEqual((row['status'], row['new_posts'], row['new_media']), ('succeeded', 2, 3))
+
+    def test_subscription_persists_and_deduplicates(self):
+        self.store.subscribe('@Example', 15, 20)
+        self.store.execute('UPDATE subscriptions SET next_run=0')
+        self.store.schedule()
+        self.assertEqual(len(self.store.query('SELECT * FROM tasks')), 1)
+        self.assertEqual(Store(self.tmp.name).query('SELECT * FROM subscriptions')[0]['limit_count'], 20)
+
+    def test_api_auth_and_shared_intake(self):
+        with TestClient(create_app(self.tmp.name, run_worker=False)) as client:
+            self.assertEqual(client.get('/health').status_code, 200)
+            self.assertEqual(client.get('/api/v1/tasks').status_code, 401)
+            self.assertEqual(client.post('/api/v1/auth/setup', json={'password': 'test-only-password'}).status_code, 200)
+            self.assertEqual(client.post('/api/v1/auth/setup', json={'password': 'test-only-password'}).status_code, 409)
+            self.assertEqual(client.post('/api/v1/tasks', json={'url': '@example'}, headers={'Origin': 'https://evil.test'}).status_code, 403)
+            token = client.post('/api/v1/clients', json={'name': 'test'}).json()['token']
+            client.cookies.clear()
+            headers = {'Authorization': 'Bearer ' + token}
+            response = client.post('/api/v1/tasks', json={'url': '@Example'}, headers=headers)
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.json()['task']['user'], 'example')
+            self.assertEqual(client.get('/api/v1/clients', headers=headers).status_code, 403)
+            self.assertEqual(client.post('/api/v1/tasks', json={'url': '@Example', 'limit': True}, headers=headers).status_code, 422)
+            self.assertNotIn('test-only-password', client.post('/api/v1/auth/login', json={'password': 'test-only-password', 'bad': True}).text)
+
+
+if __name__ == '__main__':
+    unittest.main()
