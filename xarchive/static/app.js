@@ -60,7 +60,7 @@ document.addEventListener('load',event=>{
 function tagsHTML(p){return p.tags?`<div class="tag-list">${p.tags.split(',').filter(Boolean).map(tag=>`<button class="tag" data-action="tag" data-tag="${esc(tag)}">#${esc(tag)}</button>`).join('')}</div>`:'';}
 function postCard(p){
   const media=p.media.slice(0,4),count=media.length;
-  return `<article class="post-card">${avatar(p.user,p.display_name)}<div class="post-main"><div class="post-author"><button class="author-name" data-action="user" data-user="${esc(p.user)}">${esc(p.display_name||p.user)}</button><span class="author-meta">@${esc(p.user)} · ${esc(date(p.posted_at||p.added))}</span><button class="post-menu icon-button" data-action="detail" data-id="${p.id}" aria-label="查看帖子详情">${icon('more')}</button></div><p class="post-text">${esc(p.content)}</p>${count?`<div class="media-grid count-${count}">${media.map((m,i)=>m.kind==='video'?`<div class="media-tile">${mediaHTML(m)}</div>`:`<button class="media-tile" data-action="detail" data-id="${p.id}" aria-label="查看图片">${mediaHTML(m)}${i===3&&p.media.length>4?`<span class="media-overflow">＋${p.media.length-4}</span>`:''}</button>`).join('')}</div>`:''}${tagsHTML(p)}${p.note?`<p class="post-note">${esc(p.note)}</p>`:''}<div class="post-footer"><button data-action="edit-post" data-id="${p.id}" aria-label="编辑标签和备注">${icon('comment')}<span>备注</span></button><button class="${p.favorite?'selected':''}" data-action="favorite" data-id="${p.id}" aria-label="${p.favorite?'取消收藏':'收藏'}" aria-pressed="${!!p.favorite}">${icon('bookmark')}<span>${p.favorite?'已收藏':'收藏'}</span></button><button data-action="detail" data-id="${p.id}">${icon('image')}<span>${p.media.length} 份媒体</span></button><a href="${esc(p.url)}" target="_blank" rel="noopener noreferrer" aria-label="打开原帖">${icon('external')}</a></div></div></article>`;
+  return `<article class="post-card"><a class="post-avatar" href="${esc(p.url)}" target="_blank" rel="noopener noreferrer" aria-label="在 X 打开这条帖子">${avatar(p.user,p.display_name)}</a><div class="post-main"><div class="post-author"><button class="author-name" data-action="user" data-user="${esc(p.user)}">${esc(p.display_name||p.user)}</button><span class="author-meta">@${esc(p.user)} · ${esc(date(p.posted_at||p.added))}</span><button class="post-menu icon-button" data-action="share" data-id="${p.id}" aria-label="分享帖子">${icon('more')}</button></div><p class="post-text">${esc(p.content)}</p>${count?`<div class="media-grid count-${count}">${media.map((m,i)=>m.kind==='video'?`<div class="media-tile">${mediaHTML(m)}<button class="expand-video" data-action="detail" data-id="${p.id}" data-index="${i}" aria-label="全屏查看视频">${icon('external')}</button></div>`:`<button class="media-tile" data-action="detail" data-id="${p.id}" data-index="${i}" aria-label="查看图片 ${i+1}">${mediaHTML(m)}${i===3&&p.media.length>4?`<span class="media-overflow">＋${p.media.length-4}</span>`:''}</button>`).join('')}</div>`:''}${tagsHTML(p)}${p.note?`<p class="post-note">${esc(p.note)}</p>`:''}<div class="post-footer"><button data-action="edit-post" data-id="${p.id}" aria-label="编辑标签和备注">${icon('comment')}<span>备注</span></button><button class="${p.favorite?'selected':''}" data-action="favorite" data-id="${p.id}" aria-label="${p.favorite?'取消收藏':'收藏'}" aria-pressed="${!!p.favorite}">${icon('bookmark')}<span>${p.favorite?'已收藏':'收藏'}</span></button><button data-action="detail" data-id="${p.id}" ${!p.media.length?'disabled':''}>${icon('image')}<span>${p.media.length} 份媒体</span></button><a href="${esc(p.url)}" target="_blank" rel="noopener noreferrer" aria-label="打开原帖">${icon('external')}</a></div></div></article>`;
 }
 async function renderArchive(){const p=new URLSearchParams({...state,favorite:state.view==='favorites',limit:30,seed:feedSeed,snapshot:feedSnapshot});p.delete('view');p.delete('section');const data=await api('/posts?'+p);feedSnapshot=data.snapshot;posts=new Map(data.items.map(p=>[p.id,p]));total=data.total;if(!data.items.length)return empty(state.view==='favorites'?'你的书签，从这里开始':'这里还没有帖子',state.q||state.user||state.tag||state.post?'没有找到符合条件的内容，试试清除筛选。':'添加一位博主，或保存一条喜欢的帖子。',true);return data.items.map(postCard).join('');}
 async function renderTasks(){
@@ -101,20 +101,36 @@ function bindSettings(){
   const clientForm=$('client-form');if(clientForm)clientForm.onsubmit=async event=>{event.preventDefault();const b=event.submitter;b.disabled=true;try{const data=await api('/clients','POST',{name:$('client-name').value.trim()});await route();$('new-token').hidden=false;$('token-value').value=data.token;}catch(error){handleError(error);}finally{b.disabled=false;}};
   if($('copy-token'))$('copy-token').onclick=async()=>{try{await navigator.clipboard.writeText($('token-value').value);toast('已复制');}catch{$('token-value').focus();$('token-value').select();toast('请按 Ctrl+C 复制');}};
 }
-function showDetail(id){const p=posts.get(id);if(!p)return;$('detail-content').innerHTML=`<div class="dialog-heading"><button class="icon-button" data-close="detail-dialog" aria-label="关闭">${icon('close')}</button><div><h2>${esc(p.display_name||p.user)}</h2><small class="muted">@${esc(p.user)} · ${esc(date(p.posted_at||p.added))}</small></div></div><div class="detail-media">${p.media.map(mediaHTML).join('')}</div><p class="detail-text">${esc(p.content)}</p>${tagsHTML(p)}<p class="post-note">${esc(p.note)}</p><div class="detail-actions"><button data-action="edit-post" data-id="${p.id}">编辑标签和备注</button><button data-action="favorite" data-id="${p.id}">${p.favorite?'取消收藏':'收藏'}</button><a href="${esc(p.url)}" target="_blank" rel="noopener noreferrer">打开原帖 ↗</a></div>`;if(!$('detail-dialog').open)$('detail-dialog').showModal();}
-function showEdit(title,fields,save){$('detail-dialog').close();$('edit-title').textContent=title;$('edit-fields').innerHTML=fields;editSave=save;$('edit-dialog').showModal();}
+function showDetail(id,index=0){const p=posts.get(id);if(p)openMedia(p.media,index);}
+function showEdit(title,fields,save){closeMedia();$('edit-title').textContent=title;$('edit-fields').innerHTML=fields;editSave=save;$('edit-dialog').showModal();}
+async function copyLink(value){
+  try{await navigator.clipboard.writeText(value);toast('链接已复制');return;}catch{}
+  const input=document.createElement('textarea');input.value=value;$('share-dialog').append(input);input.select();
+  const copied=document.execCommand('copy');input.remove();toast(copied?'链接已复制':'请选中显示的链接，按 Ctrl+C 复制');
+}
+async function showShare(id){
+  const p=posts.get(id);if(!p)return;
+  const share=await api('/posts/'+id+'/share');
+  $('share-content').innerHTML=`<p class="muted">${esc(p.display_name||p.user)} 的帖子</p><button class="share-option" data-action="share-archive" data-id="${id}" ${!share.enabled?'disabled':''}>${icon('external')}<span>${share.active?'复制外网分享链接':'分享本站帖子'}<small>生成独立页面，接收方无需登录</small></span></button><button class="share-option" data-action="share-original" data-id="${id}">${icon('external')}<span>复制 X 原帖链接</span></button>${share.active?`<label class="share-link-label">外网分享链接<input id="public-share-link" readonly value="${esc(share.url)}" aria-label="外网分享链接"></label><button class="text-button danger" data-action="stop-sharing" data-id="${id}">停止本站分享</button>`:!share.enabled?'<p class="muted small">外网分享入口尚未连接。</p>':''}${p.media.length?`<div class="share-files"><h3>保存媒体文件</h3><p class="muted small">下载原文件后可发送到其他应用。</p>${p.media.map((m,i)=>`<a class="share-file" href="${esc(m.url)}?download=true" download>${icon('download')}${m.kind==='video'?'视频':'图片'} ${i+1}</a>`).join('')}</div>`:''}`;
+  if(!$('share-dialog').open)$('share-dialog').showModal();
+  if($('public-share-link'))$('public-share-link').onclick=event=>event.target.select();
+}
 function showAdd(){$('intake-schedule').value=settings.default_schedule||'monthly';updateIntake();$('add-dialog').showModal();}
 function updateIntake(){const post=/\/status\/\d+/.test($('intake-url').value);$('intake-schedule-label').hidden=post;$('intake-hint').textContent=post?'保存这条帖子的原文和全部媒体。':'首次下载全部可读取的内容，之后按计划更新。已经保存的文件会自动跳过。';}
 async function action(button){
   const{action:a,id,user,tag}=button.dataset;
   if(a==='add')return showAdd();
+  if(a==='share')return showShare(id);
+  if(a==='share-original')return copyLink(posts.get(id).url);
+  if(a==='share-archive'){const share=await api('/posts/'+id+'/share','POST');await showShare(id);await copyLink(share.url);return;}
+  if(a==='stop-sharing'){await api('/posts/'+id+'/share','DELETE');await showShare(id);toast('分享已停止，原链接已失效');return;}
   if(a==='pick-featured')return navigate('bloggers',{featured:1});
   if(a==='all-bloggers')return navigate('bloggers');
   if(a==='feature-blogger'){const b=rows.get(user);await api('/bloggers/'+user,'PATCH',{featured:!b.featured});await route();await overview();return;}
-  if(a==='user'){$('detail-dialog').close();return navigate('archive',{user});}
-  if(a==='tag'){$('detail-dialog').close();return navigate('archive',{tag});}
-  if(a==='detail')return showDetail(id);
-  if(a==='favorite'){const p=posts.get(id),open=$('detail-dialog').open;await api('/posts/'+id,'PATCH',{favorite:!p.favorite});await route();if(open){if(posts.has(id))showDetail(id);else $('detail-dialog').close();}return;}
+  if(a==='user'){closeMedia();return navigate('archive',{user});}
+  if(a==='tag'){closeMedia();return navigate('archive',{tag});}
+  if(a==='detail')return showDetail(id,Number(button.dataset.index)||0);
+  if(a==='favorite'){const p=posts.get(id);await api('/posts/'+id,'PATCH',{favorite:!p.favorite});await route();return;}
   if(a==='cancel'||a==='retry'){await api('/tasks/'+id+'/'+a,'POST');await route();await overview();return;}
   if(a==='download-user'){await api('/tasks','POST',{url:'@'+user,mode:'download'});toast('已加入下载队列');await overview();if(state.view==='tasks')await route();return;}
   if(a==='plan-user'){const b=rows.get(user);showEdit('@'+user+' 的计划',`<label>什么时候更新<select id="edit-schedule">${scheduleOptions(b.schedule||settings.default_schedule)}</select></label><p class="muted small">下载全部内容，已有文件自动跳过。</p>`,()=>b.schedule?api('/subscriptions/'+user,'PATCH',{schedule:$('edit-schedule').value}):api('/tasks','POST',{url:'@'+user,schedule:$('edit-schedule').value}));return;}
@@ -162,6 +178,5 @@ const sidebarResize=new ResizeObserver(scheduleSidebars);
 sidebars.forEach(({element})=>sidebarResize.observe(element));
 window.addEventListener('scroll',scheduleSidebars,{passive:true});
 window.addEventListener('resize',scheduleSidebars);
-$('detail-dialog').addEventListener('close',()=>{$('detail-content').querySelectorAll('video').forEach(v=>v.pause());});
 setInterval(async()=>{if($('shell').hidden||document.hidden)return;try{await overview();if(state.view==='tasks'&&!document.querySelector('dialog[open]'))await route();}catch{}},5000);
 (async()=>{try{const auth=await api('/auth');if(auth.logged_in)await enter();else showAuth(auth.setup_required);}catch(error){showAuth(false);$('auth-error').textContent=error.message;}})();

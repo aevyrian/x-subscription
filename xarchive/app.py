@@ -15,6 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr
 
 from .store import Store, target
 from .worker import Worker
+from .sharing import register_sharing, share_origin, public_request_allowed
 
 STATIC = Path(__file__).resolve().parent / 'static'
 
@@ -80,6 +81,7 @@ def create_app(data_dir=None, run_worker=True, runner=None):
     worker = Worker(store, runner)
     login_lock = threading.Lock()
     failures = []
+    public_origin = share_origin()
 
     @asynccontextmanager
     async def lifespan(app):
@@ -109,6 +111,8 @@ def create_app(data_dir=None, run_worker=True, runner=None):
 
     @app.middleware('http')
     async def guards(request, call_next):
+        if not public_request_allowed(request, public_origin):
+            return JSONResponse({'error': '页面不存在'}, status_code=404)
         if request.method in ('POST', 'PUT', 'PATCH', 'DELETE'):
             if int(request.headers.get('content-length', '0') or 0) > 131072:
                 return JSONResponse({'error': '请求过大'}, status_code=413)
@@ -123,6 +127,10 @@ def create_app(data_dir=None, run_worker=True, runner=None):
         response.headers['Content-Security-Policy'] = "default-src 'self'; img-src 'self' data:; media-src 'self'; style-src 'self'; script-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
         if request.url.path.startswith('/api/'):
             response.headers['Cache-Control'] = 'no-store'
+        if request.url.path.startswith('/s/'):
+            response.headers['Cache-Control'] = 'private, no-store'
+            response.headers['Referrer-Policy'] = 'no-referrer'
+            response.headers['X-Robots-Tag'] = 'noindex, nofollow, noarchive'
         return response
 
     def identity(request: Request):
@@ -346,7 +354,7 @@ def create_app(data_dir=None, run_worker=True, runner=None):
         return {'ok': True}
 
     @app.get('/api/v1/media/{identifier}')
-    def media_file(identifier: int, _=Depends(admin)):
+    def media_file(identifier: int, download: bool = False, _=Depends(admin)):
         rows = store.query('SELECT path FROM media WHERE id=?', (identifier,))
         if not rows:
             raise HTTPException(404, '媒体不存在')
@@ -354,7 +362,10 @@ def create_app(data_dir=None, run_worker=True, runner=None):
             path = safe_file(store, rows[0]['path'])
         except ValueError:
             raise HTTPException(404, '媒体文件不存在，请检查存储卷')
-        return FileResponse(path, headers={'Cache-Control': 'private, max-age=3600'})
+        return FileResponse(path, filename=path.name if download else None,
+                            headers={'Cache-Control': 'private, max-age=3600'})
+
+    register_sharing(app, store, admin, public_origin)
 
     @app.get('/')
     def index():
@@ -364,7 +375,7 @@ def create_app(data_dir=None, run_worker=True, runner=None):
 
     @app.get('/static/{filename}')
     def static_file(filename: str):
-        if filename not in ('app.js', 'style.css'):
+        if filename not in ('app.js', 'style.css', 'viewer.js', 'viewer.css', 'share.js', 'share.css'):
             raise HTTPException(404, '文件不存在')
         return FileResponse(STATIC / filename)
 

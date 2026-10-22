@@ -1,7 +1,7 @@
 name: xarchive
 services:
   archive:
-    image: xarchive:2026.10.23-x-layout-media
+    image: xarchive:2026.10.23-sharing
     container_name: xarchive
     init: true
     user: "1000:1001"
@@ -9,6 +9,7 @@ services:
     environment:
       XARCHIVE_DATA: /data
       XARCHIVE_LEGACY_MEDIA: /legacy
+      XARCHIVE_SHARE_ORIGIN: https://x-share.522661.xyz
     ports:
       - "10.0.0.10:8787:8787"
     volumes:
@@ -22,3 +23,23 @@ services:
       options:
         max-size: "10m"
         max-file: "3"
+  share-tunnel:
+    image: cloudflare/cloudflared@sha256:faa8e0a1475f137c910be6025f43c8e4092fdd35461b31e19fd1390657a1ff39
+    container_name: xarchive-share-tunnel
+    user: "65532:65532"
+    command: tunnel --no-autoupdate --loglevel warn --protocol http2 --edge-ip-version 4 run --token-file /run/tunnel-token
+    # shortcut: pin official endpoints while NAS DNS rewrites them; remove after DNS is corrected.
+    extra_hosts:
+      - "region1.v2.argotunnel.com:198.41.192.167"
+      - "region2.v2.argotunnel.com:198.41.200.13"
+    volumes:
+      - ./tunnel/token:/run/tunnel-token:ro
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    logging:
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "2"

@@ -100,6 +100,8 @@ class Store:
                 CREATE TABLE IF NOT EXISTS sessions (digest TEXT PRIMARY KEY, expires REAL NOT NULL);
                 CREATE TABLE IF NOT EXISTS clients (
                     id TEXT PRIMARY KEY, name TEXT NOT NULL, digest TEXT NOT NULL UNIQUE, created REAL NOT NULL);
+                CREATE TABLE IF NOT EXISTS shares (
+                    post_id TEXT PRIMARY KEY REFERENCES posts(id), token TEXT NOT NULL UNIQUE, created REAL NOT NULL);
             ''')
             columns = {r['name'] for r in db.execute('PRAGMA table_info(subscriptions)')}
             if 'schedule' not in columns:
