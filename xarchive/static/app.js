@@ -53,6 +53,10 @@ async function route(){
 }
 function pagination(count,size){$('pagination').hidden=count<=size&&!state.offset;$('previous').disabled=!state.offset;$('next').disabled=state.offset+size>=count;$('page-number').textContent=`第 ${Math.floor(state.offset/size)+1} 页`;}
 function mediaHTML(m){return m.kind==='video'?`<video src="${esc(m.url)}" controls preload="metadata" playsinline aria-label="归档视频"></video>`:`<img src="${esc(m.url)}" alt="归档图片" loading="lazy" decoding="async">`;}
+document.addEventListener('load',event=>{
+  const image=event.target;
+  if(image instanceof HTMLImageElement)image.closest('.media-grid.count-1')?.classList.toggle('tall-image',image.naturalHeight>image.naturalWidth*4/3);
+},true);
 function tagsHTML(p){return p.tags?`<div class="tag-list">${p.tags.split(',').filter(Boolean).map(tag=>`<button class="tag" data-action="tag" data-tag="${esc(tag)}">#${esc(tag)}</button>`).join('')}</div>`:'';}
 function postCard(p){
   const media=p.media.slice(0,4),count=media.length;

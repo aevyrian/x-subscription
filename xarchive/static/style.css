@@ -94,6 +94,10 @@ body{background:#fff}main{background:#fff}.post-card:hover{background:#fafbfc}.r
 @media(min-width:1600px){.detail-dialog{max-width:1160px}.detail-media img,.detail-media video{max-height:78dvh}}
 @media(min-width:2400px){.detail-dialog{max-width:1840px;padding:30px}.detail-text{font-size:20px}.detail-dialog .dialog-heading h2{font-size:25px}.detail-actions button,.detail-actions a{font-size:17px}}
 
+.media-grid.count-1.tall-image{width:min(100%,60dvh,660px);aspect-ratio:3/4}
+.media-grid.count-1.tall-image .media-tile{width:100%;height:100%}
+.media-grid.count-1.tall-image img{width:100%;height:100%;max-height:none;object-fit:cover}
+.media-grid.count-1.tall-image::after{content:"长图 · 点击展开";position:absolute;bottom:14px;left:50%;transform:translateX(-50%);padding:5px 12px;border-radius:999px;background:#0f1419d9;color:#fff;font-size:12px;white-space:nowrap;pointer-events:none}
 /* Keep reading width bounded even when a high-density screen has room to spare. */
 @media(min-width:601px){.sidebar{align-self:start;height:auto;min-height:100dvh;top:var(--sidebar-top,0px)}}
 @media(min-width:1600px){
@@ -120,6 +124,8 @@ body{background:#fff}main{background:#fff}.post-card:hover{background:#fafbfc}.r
   .post-text{font-size:26px}.author-name{font-size:24px}.author-meta{font-size:20px}.post-footer button,.post-footer a{font-size:18px}
   .feed-tabs button{font-size:20px;padding:22px}.feed-tools button,#feed-order{font-size:18px}.feed-toolbar .feed-tabs{max-width:400px}
   .media-grid.count-1 img,.media-grid.count-1 video{max-height:min(80dvh,1440px)}
+  .media-grid.count-1.tall-image{width:min(100%,60dvh,1080px)}
+  .media-grid.count-1.tall-image::after{font-size:17px;padding:8px 16px}
   .media-grid.count-2,.media-grid.count-3,.media-grid.count-4{height:min(68dvh,1000px)}
   .plan-row{padding:30px 38px;gap:22px}.plan-info h3{font-size:26px}.plan-info p{font-size:21px}.plan-header small{font-size:18px}
   .plan-info .actions button,.plan-info .actions a,.plan-row .inline-select,.plan-toolbar .inline-select{font-size:19px}
