@@ -1,70 +1,48 @@
 <!doctype html>
 <html lang="zh-CN">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="color-scheme" content="light">
-  <title>拾存 · X 归档</title>
-  <link rel="stylesheet" href="/static/style.css">
-  <script src="/static/app.js" defer></script>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light"><title>拾存 · X 归档</title>
+  <link rel="stylesheet" href="/static/style.css?v=2"><script src="/static/app.js?v=2" defer></script>
 </head>
 <body>
   <section id="auth-screen" class="auth-screen" hidden>
-    <div class="auth-card">
-      <div class="brand-icon">拾</div><p class="eyebrow">YOUR OWN LITTLE ARCHIVE</p>
-      <h1 id="auth-title">欢迎回来</h1><p id="auth-description" class="muted">登录你的私人 X 归档。</p>
-      <form id="auth-form">
-        <label>网站密码<input id="password" type="password" minlength="8" maxlength="256" autocomplete="current-password" required></label>
-        <button id="auth-submit" class="primary" type="submit">登录</button>
-        <p id="auth-error" role="alert" class="error"></p>
-      </form>
-      <small>媒体与帖子，留在自己的仓库里。</small>
+    <div class="auth-brand"><span>𝕏</span><h1>喜欢的，留下来。</h1><p>你的帖子、图片和视频，在这里相遇。</p></div>
+    <div class="auth-card"><div class="brand-icon">𝕏</div><h2 id="auth-title">欢迎回来</h2><p id="auth-description" class="muted">登录你的私人 X 归档。</p>
+      <form id="auth-form"><label>网站密码<input id="password" type="password" minlength="8" maxlength="256" autocomplete="current-password" required></label><button id="auth-submit" class="primary" type="submit">登录</button><p id="auth-error" role="alert" class="error"></p></form><small class="muted">拾存 · 仅属于你的 X 归档</small>
     </div>
   </section>
   <div id="shell" class="shell" hidden>
     <aside class="sidebar">
-      <a class="brand" href="/"><span class="brand-icon">拾</span><span>拾存<small>X ARCHIVE</small></span></a>
-      <p class="nav-label">我的仓库</p>
+      <a class="brand" href="/" aria-label="拾存首页">𝕏<span>拾存</span></a>
       <nav aria-label="主要导航">
-        <button data-nav="archive"><span>▦</span>全部归档</button>
-        <button data-nav="favorites"><span>♡</span>我的收藏</button>
-        <button data-nav="bloggers"><span>◎</span>博主</button>
-        <button data-nav="subscriptions"><span>↻</span>订阅</button>
-        <button data-nav="tasks"><span>↓</span>下载任务 <b id="queue-badge" hidden>0</b></button>
+        <button data-nav="archive" aria-label="首页"><span data-icon="home"></span><span>首页</span></button>
+        <button data-nav="favorites" aria-label="书签"><span data-icon="bookmark"></span><span>书签</span></button>
+        <button data-nav="bloggers" aria-label="博主"><span data-icon="users"></span><span>博主</span></button>
+        <button data-nav="subscriptions" aria-label="更新计划"><span data-icon="calendar"></span><span>更新计划</span></button>
+        <button data-nav="tasks" aria-label="下载"><span data-icon="download"></span><span>下载</span><b id="queue-badge" hidden>0</b></button>
+        <button data-nav="settings" aria-label="设置"><span data-icon="settings"></span><span>设置</span></button>
       </nav>
-      <div class="sidebar-bottom">
-        <div class="storage-hint"><span class="live-dot"></span>自己的内容，自己保存</div>
-        <button data-nav="settings"><span>⚙</span>设置与连接</button>
-        <button id="logout"><span>↪</span>退出登录</button>
-      </div>
+      <button id="sidebar-add" class="primary compose-button"><span data-icon="plus"></span><span>添加内容</span></button>
+      <div class="sidebar-bottom"><span class="avatar self-avatar">拾</span><div><strong>我的归档</strong><small>只在自己的服务中保存</small></div><button id="logout" class="icon-button" aria-label="退出登录"><span data-icon="logout"></span></button></div>
     </aside>
     <main>
-      <header class="topbar"><div><p id="breadcrumb" class="eyebrow">LIBRARY / ALL POSTS</p><h1 id="page-title">全部归档</h1></div><button id="add-task" class="primary">＋ 添加内容</button></header>
-      <section class="intro"><div><span class="live-dot"></span><span id="overview">正在读取仓库…</span></div><button id="refresh" class="quiet">↻ 刷新</button></section>
+      <header class="topbar"><div><h1 id="page-title">首页</h1><small id="overview">正在读取归档…</small></div><button id="refresh" class="icon-button" aria-label="刷新"><span data-icon="refresh"></span></button><button id="add-task" class="icon-button" aria-label="添加内容"><span data-icon="plus"></span></button></header>
+      <div id="composer" class="composer"><span class="avatar self-avatar">拾</span><button data-action="add" class="composer-prompt">想保存谁的内容？</button><button data-action="add" class="primary">添加</button></div>
       <section id="archive-filters" class="filters" hidden>
-        <form id="search-form" class="search"><label class="sr-only" for="search">搜索归档</label><input id="search" type="search" maxlength="200" placeholder="搜索正文、博主、标签或备注…"><button type="submit">搜索</button></form>
-        <label class="sr-only" for="media-kind">媒体类型</label><select id="media-kind"><option value="">全部类型</option><option value="image">图片</option><option value="video">视频</option></select>
-        <button id="clear-filters" class="quiet" hidden>清除筛选</button>
+        <form id="search-form" class="search"><span data-icon="search"></span><label class="sr-only" for="search">搜索帖子</label><input id="search" type="search" maxlength="200" placeholder="搜索已保存的帖子"><button type="submit" class="quiet">搜索</button></form>
+        <div class="feed-tabs" aria-label="媒体筛选"><button data-kind="" class="active">全部</button><button data-kind="image">图片</button><button data-kind="video">视频</button></div>
+        <button id="clear-filters" class="filter-reset" hidden>清除筛选</button>
       </section>
-      <div id="filter-context" class="filter-context" hidden></div>
-      <section id="content" aria-live="polite"></section>
-      <div id="pagination" class="pagination" hidden><button id="previous">← 上一页</button><span id="page-number"></span><button id="next">下一页 →</button></div>
-      <footer>拾存 · 留下喜欢的每一刻</footer>
+      <div id="filter-context" class="filter-context" hidden></div><section id="content" aria-live="polite"></section>
+      <div id="pagination" class="pagination" hidden><button id="previous">上一页</button><span id="page-number"></span><button id="next">下一页</button></div>
+      <footer>拾存 · 你的私人 X 时间线</footer>
     </main>
+    <aside class="right-sidebar"><form id="right-search-form" class="search"><span data-icon="search"></span><input id="right-search" type="search" maxlength="200" placeholder="搜索归档" aria-label="搜索归档"></form><section class="side-panel"><h2>属于你的时间线</h2><p id="side-summary" class="muted">把值得留下的内容，放在一起。</p><button data-action="add" class="primary">添加一位博主</button></section><section class="side-panel"><h2>你的博主</h2><div id="side-bloggers"></div><button data-nav="bloggers" class="text-button">查看全部</button></section><p class="side-footnote">图片、视频与帖子原文<br>在自己的空间里，慢慢收藏。</p></aside>
   </div>
-  <dialog id="add-dialog">
-    <form id="intake-form">
-      <div class="dialog-heading"><h2>添加到仓库</h2><button type="button" data-close="add-dialog" class="quiet" aria-label="关闭">×</button></div>
-      <p class="muted">粘贴帖子或博主链接，也可以直接填写 @用户名。</p>
-      <label>X 链接或博主<input id="intake-url" type="text" maxlength="2048" placeholder="https://x.com/username/status/…" required></label>
-      <label>操作<select id="intake-mode"><option value="download">下载帖子 / 博主</option><option value="blogger">仅添加博主管理</option><option value="subscribe">订阅博主并首次下载</option></select></label>
-      <div class="form-row"><label>最近帖子数量<input id="intake-limit" type="number" min="1" max="10000" value="100" required></label><label id="intake-interval-label" hidden>更新间隔（分钟）<input id="intake-interval" type="number" min="15" max="43200" value="360" required></label></div>
-      <p class="muted small">单帖按完整帖子下载；博主每次扫描指定数量的最近帖子，已有媒体由 gallery-dl 去重。</p>
-      <button type="submit" class="primary">添加</button>
-    </form>
-  </dialog>
+  <dialog id="add-dialog"><form id="intake-form"><div class="dialog-heading"><button type="button" data-close="add-dialog" class="icon-button" aria-label="关闭"><span data-icon="close"></span></button><h2>添加内容</h2></div><label>博主或帖子链接<input id="intake-url" type="text" maxlength="2048" placeholder="@用户名 或 https://x.com/…" required></label><label id="intake-schedule-label">什么时候更新<select id="intake-schedule"><option value="monthly">每月一次</option><option value="weekly">每周一次</option><option value="daily">每天一次</option><option value="once">仅下载这一次</option></select></label><p id="intake-hint" class="muted small">首次下载全部可读取的内容，之后按计划更新。已经保存的文件会自动跳过。</p><button type="submit" class="primary">开始保存</button></form></dialog>
   <dialog id="detail-dialog" class="detail-dialog"><div id="detail-content"></div></dialog>
-  <dialog id="edit-dialog"><form id="edit-form"><div class="dialog-heading"><h2 id="edit-title">编辑</h2><button type="button" data-close="edit-dialog" class="quiet" aria-label="关闭">×</button></div><div id="edit-fields"></div><button type="submit" class="primary">保存</button></form></dialog>
+  <dialog id="edit-dialog"><form id="edit-form"><div class="dialog-heading"><button type="button" data-close="edit-dialog" class="icon-button" aria-label="关闭"><span data-icon="close"></span></button><h2 id="edit-title">编辑</h2></div><div id="edit-fields"></div><button type="submit" class="primary">保存</button></form></dialog>
   <div id="toast" class="toast" role="status" hidden></div>
 </body>
 </html>

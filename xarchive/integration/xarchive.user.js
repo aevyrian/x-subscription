@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         拾存 · X 下载与归档
 // @namespace    xarchive.personal
-// @version      1.0.0
+// @version      1.1.0
 // @description  下载帖子、推送博主、订阅更新，并打开自己的归档。
 // @match        https://x.com/*
 // @match        https://www.x.com/*
@@ -26,6 +26,7 @@
   root.innerHTML = `
     <style>
       *{box-sizing:border-box}button,input{font:inherit}button{cursor:pointer;border:1px solid #dce5dc;border-radius:8px;padding:9px 11px;background:white;color:#284e3e}button:hover{background:#eaf1eb}button:disabled{opacity:.45;cursor:default}button:focus-visible,input:focus{outline:2px solid #7daa91;outline-offset:2px}section{font:13px system-ui,"Microsoft YaHei",sans-serif;width:275px;background:#fbfcf9;color:#253d30;border:1px solid #d8e2d8;border-radius:15px;padding:15px;box-shadow:0 8px 35px #142f2929}header{display:flex;align-items:center;justify-content:space-between}h3{font-size:15px;margin:0}header button{border:0;background:transparent;font-size:18px;padding:1px 7px}p{line-height:1.6;margin:12px 0;color:#768574;overflow-wrap:anywhere}.actions{display:grid;gap:7px}.primary{background:#2f7158;color:white;border-color:#2f7158}.primary:hover{background:#275c48}small{font-size:11px;color:#798d7a}label{display:block;margin:12px 0;font-size:11px;color:#6b806e}input{width:100%;padding:8px;border:1px solid #d4dfd4;border-radius:7px;background:white;color:#284d3a;margin-top:6px}#limit,#interval{display:inline-block;width:64px;padding:5px;margin:0 4px}#toggle{width:44px;height:44px;border-radius:14px;background:#254f3e;color:white;box-shadow:0 3px 15px #142f2925;border:1px solid #6b8f79;font-size:21px}#status{min-height:22px;font-size:11px}.foot{display:flex;align-items:center;justify-content:space-between;margin-top:10px}.foot button{font-size:11px;border:0;background:transparent;padding:5px}#save{width:100%;margin-top:8px}[hidden]{display:none!important}
+      select{font:inherit;width:100%;padding:9px;border:1px solid #cfd9de;border-radius:7px;background:#fff;color:#0f1419;margin-top:7px}section{background:#fff;color:#0f1419;border-color:#cfd9de}button{color:#0f1419;border-color:#cfd9de;border-radius:999px}button:hover{background:#eff3f4}.primary,#toggle{background:#1d9bf0;border-color:#1d9bf0;color:#fff}.primary:hover{background:#1a8cd8}p,small,label{color:#536471}
     </style>
     <button id="toggle" aria-label="打开拾存浮窗" aria-expanded="false" title="拾存 · X 归档">↓</button>
     <section hidden aria-label="拾存下载浮窗">
@@ -34,12 +35,10 @@
         <p id="subject">打开博主主页，或将鼠标移到帖子上。</p>
         <div class="actions">
           <button id="post" class="primary">下载当前帖子</button>
-          <button id="profile" title="提交该博主最近的帖子到下载队列">推送博主到下载队列</button>
-          <button id="subscribe">订阅博主</button>
+          <button id="profile" title="保存此博主的全部可读取内容">下载博主全部内容</button>
           <button id="archive">打开对应归档 ↗</button>
         </div>
-        <label>最近 <input id="limit" type="number" min="1" max="10000" value="100" aria-label="博主最近帖子数量"> 条帖子</label>
-        <label>订阅每 <input id="interval" type="number" min="15" max="43200" value="360" aria-label="订阅间隔分钟"> 分钟检查</label>
+        <label>什么时候更新 <select id="schedule" aria-label="更新频率"><option value="monthly">每月一次</option><option value="weekly">每周一次</option><option value="daily">每天一次</option><option value="once">仅下载这一次</option></select></label>
       </div>
       <form id="settings-view" hidden>
         <label>归档网站地址<input id="server" type="url" placeholder="http://127.0.0.1:8787" required></label>
@@ -54,8 +53,7 @@
   const $ = id => root.getElementById(id);
   let base = String(GM_getValue('server','')), token = String(GM_getValue('token',''));
   let hovered = null, lastURL = location.href, timer = null, pollingGeneration = 0, busy = false;
-  $('limit').value = GM_getValue('limit',100);
-  $('interval').value = GM_getValue('interval',360);
+  $('schedule').value = GM_getValue('schedule','monthly');
 
   function parse(path) {
     const p = path.split('/').filter(Boolean);
@@ -74,7 +72,6 @@
     $('subject').textContent = item ? '@' + item.user + (item.post ? ' · 当前选中帖子' : ' · 博主主页') : '打开博主主页，或将鼠标移到帖子上。';
     $('post').disabled = busy || !item?.post;
     $('profile').disabled = busy || !item?.user;
-    $('subscribe').disabled = busy || !item?.user;
     $('archive').disabled = !item?.user;
     $('connection').textContent = base && token ? '连接已配置' : '尚未连接';
   }
@@ -156,22 +153,20 @@
     if (!configured() || busy) return;
     update(); const item = selected();
     if (!item?.user || (post && !item.post)) return;
-    const limit = Number($('limit').value), interval = Number($('interval').value);
-    if (!Number.isInteger(limit) || limit<1 || limit>10000 || !Number.isInteger(interval) || interval<15 || interval>43200) {$('status').textContent='帖子数需 1–10000；间隔需 15–43200 分钟。';return;}
+    const schedule = $('schedule').value;
     busy=true; update(); $('status').textContent='正在提交…';
     ++pollingGeneration; clearTimeout(timer);
     try {
-      GM_setValue('limit',limit); GM_setValue('interval',interval);
-      const url='https://x.com/'+item.user+(post?'/status/'+item.post:'/tweets');
-      const data=await request('/tasks','POST',{url,mode,limit,interval_minutes:interval});
+      GM_setValue('schedule',schedule);
+      const url='https://x.com/'+item.user+(post?'/status/'+item.post:'/timeline');
+      const data=await request('/tasks','POST',{url,mode,schedule:post?'once':schedule});
       $('status').textContent=data.duplicate?'该对象已有活动任务，未重复创建。':'已接收，已加入下载队列。';
       if(data.task)poll(data.task.id);
     } catch(error) {$('status').textContent=error.message;}
     finally {busy=false;update();}
   }
   $('post').onclick=()=>submit('download',true);
-  $('profile').onclick=()=>submit('download');
-  $('subscribe').onclick=()=>submit('subscribe');
+  $('profile').onclick=()=>submit('subscribe');
   $('archive').onclick=()=>{if(!configured())return;update();const item=selected();if(item)GM_openInTab(base+'/?'+(item.post?'post='+encodeURIComponent(item.post):'user='+encodeURIComponent(item.user)),{active:true});};
   update(); const observer=setInterval(update,1000);
   window.addEventListener('pagehide',()=>{clearInterval(observer);clearTimeout(timer);++pollingGeneration;});
