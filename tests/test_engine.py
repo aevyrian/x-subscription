@@ -1,5 +1,6 @@
 import functools
 import json
+import subprocess
 import tempfile
 import threading
 import unittest
@@ -72,7 +73,7 @@ class EngineTests(unittest.TestCase):
             config = engine.config(job)
             config['extractor']['filename'] = '{tweet_id}_1.{extension}'
             config['extractor']['keywords'] = {'tweet_id':123, 'author':{'name':'example','nick':'Fixture'}, 'content':'Local engine fixture'}
-            with patch.object(engine, 'config', return_value=config):
+            with patch.object(engine, 'config', return_value=config), patch('xarchive.engine.subprocess.Popen',wraps=subprocess.Popen) as spawned:
                 progress=[]
                 engine(job, lambda: False, progress.append)
                 self.assertEqual(progress[-1],1)
@@ -84,6 +85,7 @@ class EngineTests(unittest.TestCase):
                 modified = downloaded.stat().st_mtime_ns
                 engine(job, lambda: False, lambda n: None)
                 self.assertEqual(downloaded.stat().st_mtime_ns, modified)
+                self.assertNotIn('--post-range',spawned.call_args.args[0])
             self.assertFalse(list(self.store.config.glob('.run-*.json')))
         finally:
             server.shutdown()

@@ -82,6 +82,21 @@ class CoreTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             next_update('hourly')
 
+    def test_upgrade_keeps_login_and_organization(self):
+        self.store.set_setting('x_cookies',{'auth_token':'test-only'})
+        self.store.execute("INSERT INTO posts(id,user,url,added,favorite,tags) VALUES ('123','example','https://x.com/example/status/123',0,1,'keep')")
+        self.store.subscribe('example')
+        self.store.execute('ALTER TABLE subscriptions DROP COLUMN schedule')
+        self.store.execute('UPDATE subscriptions SET enabled=0,interval_minutes=360,limit_count=100,next_run=0')
+        self.store.execute("DELETE FROM settings WHERE key='all_downloads_v2'")
+        self.store.set_setting('timeout_minutes',60)
+        upgraded=Store(self.tmp.name)
+        sub=upgraded.query('SELECT * FROM subscriptions')[0]
+        self.assertEqual((sub['schedule'],sub['limit_count'],sub['enabled']),('monthly',0,0))
+        self.assertGreater(sub['next_run'],time.time())
+        self.assertEqual(upgraded.setting('x_cookies'),{'auth_token':'test-only'})
+        self.assertEqual(upgraded.query('SELECT favorite,tags FROM posts')[0],{'favorite':1,'tags':'keep'})
+
     def test_concurrent_intake_has_one_active_task(self):
         with ThreadPoolExecutor(max_workers=8) as pool:
             results = list(pool.map(lambda _: self.store.submit('example'), range(8)))
@@ -119,6 +134,14 @@ class CoreTests(unittest.TestCase):
             self.assertEqual(response.status_code, 200)
             self.assertEqual(response.json()['task']['user'], 'example')
             self.assertEqual(response.json()['task']['limit_count'], 0)
+            for schedule in ('once','daily','weekly','monthly'):
+                result=client.post('/api/v1/tasks',json={'url':'@Example','schedule':schedule,'limit':100},headers=headers)
+                self.assertEqual(result.status_code,200)
+                self.assertEqual(result.json()['task']['limit_count'],0)
+            self.assertEqual(self.store.query('SELECT schedule FROM subscriptions')[0]['schedule'],'monthly')
+            single=client.post('/api/v1/tasks',json={'url':'https://x.com/other/status/123'},headers=headers)
+            self.assertEqual(single.status_code,200)
+            self.assertFalse(self.store.query("SELECT 1 FROM subscriptions WHERE user='other'"))
             self.assertEqual(client.get('/api/v1/clients', headers=headers).status_code, 403)
             self.assertEqual(client.post('/api/v1/tasks', json={'url': '@Example', 'limit': True}, headers=headers).status_code, 422)
             self.assertNotIn('test-only-password', client.post('/api/v1/auth/login', json={'password': 'test-only-password', 'bad': True}).text)
