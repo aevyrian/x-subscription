@@ -56,8 +56,26 @@ class ClientNew(Body):
     name: str = Field(min_length=1, max_length=60)
 
 
+class SettingsEdit(Body):
+    cookies: SecretStr | None = Field(default=None, max_length=100000)
+    clear_cookies: bool = False
+    default_limit: int = Field(default=100, ge=1, le=10000)
+    default_interval: int = Field(default=360, ge=15, le=43200)
+    timeout_minutes: int = Field(default=60, ge=1, le=1440)
+
+
+class PostEdit(Body):
+    favorite: bool | None = None
+    tags: str | None = Field(default=None, max_length=500)
+    note: str | None = Field(default=None, max_length=4000)
+
+
 def create_app(data_dir=None, run_worker=True, runner=None):
     store = Store(data_dir or os.environ.get('XARCHIVE_DATA', 'data'))
+    from .engine import Engine, parse_cookies
+    from .library import list_posts, safe_file
+    if runner is None and run_worker:
+        runner = Engine(store)
     worker = Worker(store, runner)
     login_lock = threading.Lock()
     failures = []
@@ -261,6 +279,60 @@ def create_app(data_dir=None, run_worker=True, runner=None):
     def delete_client(identifier: str, _=Depends(admin)):
         store.execute('DELETE FROM clients WHERE id=?', (identifier,))
         return {'ok': True}
+
+    @app.get('/api/v1/settings')
+    def settings(_=Depends(admin)):
+        import gallery_dl.version
+        return {'cookie_configured': bool(store.setting('x_cookies')),
+                'default_limit': store.setting('default_limit', 100),
+                'default_interval': store.setting('default_interval', 360),
+                'timeout_minutes': store.setting('timeout_minutes', 60),
+                'engine_version': gallery_dl.version.__version__, 'data_dir': str(store.root)}
+
+    @app.put('/api/v1/settings')
+    def save_settings(body: SettingsEdit, _=Depends(admin)):
+        cookies = None
+        if body.clear_cookies:
+            cookies = {}
+        elif body.cookies and body.cookies.get_secret_value().strip():
+            cookies = parse_cookies(body.cookies.get_secret_value())
+        # Validate everything before persisting any settings.
+        with store.connect() as db:
+            import json
+            values = {k: getattr(body, k) for k in ('default_limit', 'default_interval', 'timeout_minutes')}
+            if cookies is not None:
+                values['x_cookies'] = cookies
+            for key, value in values.items():
+                db.execute('INSERT INTO settings VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value', (key, json.dumps(value)))
+        return {'ok': True}
+
+    @app.get('/api/v1/posts')
+    def posts(q: str = '', user: str = '', post: str = '', favorite: bool = False,
+              tag: str = '', kind: str = '', limit: int = 30, offset: int = 0, _=Depends(admin)):
+        return list_posts(store, q, user, post, favorite, tag, kind, limit, offset)
+
+    @app.patch('/api/v1/posts/{identifier}')
+    def edit_post(identifier: str, body: PostEdit, _=Depends(admin)):
+        fields = body.model_dump(exclude_none=True)
+        if not fields:
+            raise ValueError('没有要更新的内容')
+        if 'tags' in fields:
+            fields['tags'] = ','.join(dict.fromkeys(t.strip() for t in fields['tags'].replace('，', ',').split(',') if t.strip()))
+        clause = ','.join(k + '=?' for k in fields)
+        if not store.execute('UPDATE posts SET ' + clause + ' WHERE id=?', [*fields.values(), identifier]):
+            raise HTTPException(404, '帖子不存在')
+        return {'ok': True}
+
+    @app.get('/api/v1/media/{identifier}')
+    def media_file(identifier: int, _=Depends(admin)):
+        rows = store.query('SELECT path FROM media WHERE id=?', (identifier,))
+        if not rows:
+            raise HTTPException(404, '媒体不存在')
+        try:
+            path = safe_file(store, rows[0]['path'])
+        except ValueError:
+            raise HTTPException(404, '媒体文件不存在，请检查存储卷')
+        return FileResponse(path, headers={'Cache-Control': 'private, max-age=3600'})
 
     @app.get('/')
     def index():
