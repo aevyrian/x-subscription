@@ -73,7 +73,10 @@ class EngineTests(unittest.TestCase):
             config['extractor']['filename'] = '{tweet_id}_1.{extension}'
             config['extractor']['keywords'] = {'tweet_id':123, 'author':{'name':'example','nick':'Fixture'}, 'content':'Local engine fixture'}
             with patch.object(engine, 'config', return_value=config):
-                engine(job, lambda: False, lambda n: None)
+                progress=[]
+                engine(job, lambda: False, progress.append)
+                self.assertEqual(progress[-1],1)
+                self.assertEqual(self.store.query('SELECT scanned_posts FROM tasks')[0]['scanned_posts'],1)
                 downloaded = self.store.downloads / 'example' / '123_1.jpg'
                 self.assertEqual(downloaded.read_bytes(), image)
                 self.assertEqual(list_posts(self.store)['total'], 1)

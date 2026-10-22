@@ -5,6 +5,7 @@ import secrets
 import sqlite3
 import threading
 import time
+from typing import Literal
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -36,9 +37,11 @@ class Password(Body):
 
 class Intake(Body):
     url: str = Field(min_length=1, max_length=2048)
-    mode: str = Field(default='download', pattern='^(download|blogger|subscribe)$')
-    limit: int = Field(default=100, ge=1, le=10000)
-    interval_minutes: int = Field(default=360, ge=15, le=43200)
+    mode: str = Field(default='subscribe', pattern='^(download|blogger|subscribe|once)$')
+    schedule: Literal['once', 'daily', 'weekly', 'monthly'] = 'monthly'
+    # Older installed widgets send these fields; scope is always all posts.
+    limit: int = Field(default=0, ge=0, le=10000)
+    interval_minutes: int | None = None
 
 
 class BloggerEdit(Body):
@@ -47,9 +50,8 @@ class BloggerEdit(Body):
 
 
 class SubscriptionEdit(Body):
-    enabled: bool
-    interval_minutes: int = Field(ge=15, le=43200)
-    limit: int = Field(ge=1, le=10000)
+    enabled: bool = True
+    schedule: Literal['once', 'daily', 'weekly', 'monthly'] = 'monthly'
 
 
 class ClientNew(Body):
@@ -59,9 +61,7 @@ class ClientNew(Body):
 class SettingsEdit(Body):
     cookies: SecretStr | None = Field(default=None, max_length=100000)
     clear_cookies: bool = False
-    default_limit: int = Field(default=100, ge=1, le=10000)
-    default_interval: int = Field(default=360, ge=15, le=43200)
-    timeout_minutes: int = Field(default=60, ge=1, le=1440)
+    default_schedule: Literal['once', 'daily', 'weekly', 'monthly'] = 'monthly'
 
 
 class PostEdit(Body):
@@ -202,15 +202,16 @@ def create_app(data_dir=None, run_worker=True, runner=None):
 
     @app.post('/api/v1/tasks')
     def submit(body: Intake, who=Depends(identity)):
-        if body.mode == 'subscribe':
-            task, duplicate = store.subscribe(body.url, body.interval_minutes, body.limit)
+        parsed = target(body.url)
+        if body.mode in ('subscribe', 'once') and not parsed['post_id']:
+            task, duplicate = store.subscribe(body.url, 'once' if body.mode == 'once' else body.schedule)
         elif body.mode == 'blogger':
             parsed = target(body.url)
             with store.connect() as db:
                 store.add_blogger(parsed['user'], db)
             return {'user': parsed['user'], 'archive_path': '/?user=' + parsed['user']}
         else:
-            task, duplicate = store.submit(body.url, body.limit, who)
+            task, duplicate = store.submit(body.url, source=who)
         return {'task': task, 'duplicate': duplicate, 'archive_path': archive_path(task)}
 
     def archive_path(task):
@@ -218,7 +219,9 @@ def create_app(data_dir=None, run_worker=True, runner=None):
 
     @app.get('/api/v1/tasks')
     def tasks(limit: int = 100, offset: int = 0, _=Depends(admin)):
-        return {'items': store.query('SELECT * FROM tasks ORDER BY created DESC LIMIT ? OFFSET ?', (max(1, min(limit, 200)), max(0, offset)))}
+        return {'items': store.query('''SELECT t.*,(SELECT COUNT(*) FROM posts p WHERE p.user=t.user) archive_posts
+                                     FROM tasks t ORDER BY created DESC LIMIT ? OFFSET ?''',
+                                    (max(1, min(limit, 200)), max(0, offset)))}
 
     @app.get('/api/v1/tasks/{identifier}')
     def task_detail(identifier: str, _=Depends(identity)):
@@ -241,7 +244,7 @@ def create_app(data_dir=None, run_worker=True, runner=None):
     @app.get('/api/v1/bloggers')
     def bloggers(_=Depends(admin)):
         return {'items': store.query('''SELECT b.*, (SELECT COUNT(*) FROM posts p WHERE p.user=b.user) post_count,
-                       COALESCE(s.enabled,0) subscribed FROM bloggers b LEFT JOIN subscriptions s ON s.user=b.user
+                       COALESCE(s.enabled,0) subscribed,s.schedule FROM bloggers b LEFT JOIN subscriptions s ON s.user=b.user
                        ORDER BY b.created DESC''')}
 
     @app.patch('/api/v1/bloggers/{user}')
@@ -256,8 +259,7 @@ def create_app(data_dir=None, run_worker=True, runner=None):
 
     @app.patch('/api/v1/subscriptions/{user}')
     def edit_subscription(user: str, body: SubscriptionEdit, _=Depends(admin)):
-        if not store.execute('UPDATE subscriptions SET enabled=?,interval_minutes=?,limit_count=?,next_run=? WHERE user=?',
-                             (body.enabled, body.interval_minutes, body.limit, time.time() + body.interval_minutes * 60, user)):
+        if not store.edit_subscription(user, body.schedule, body.enabled):
             raise HTTPException(404, '订阅不存在')
         return {'ok': True}
 
@@ -285,9 +287,7 @@ def create_app(data_dir=None, run_worker=True, runner=None):
     def settings(_=Depends(admin)):
         import gallery_dl.version
         return {'cookie_configured': bool(store.setting('x_cookies')),
-                'default_limit': store.setting('default_limit', 100),
-                'default_interval': store.setting('default_interval', 360),
-                'timeout_minutes': store.setting('timeout_minutes', 60),
+                'default_schedule': store.setting('default_schedule', 'monthly'),
                 'engine_version': gallery_dl.version.__version__, 'data_dir': str(store.root)}
 
     @app.put('/api/v1/settings')
@@ -300,7 +300,7 @@ def create_app(data_dir=None, run_worker=True, runner=None):
         # Validate everything before persisting any settings.
         with store.connect() as db:
             import json
-            values = {k: getattr(body, k) for k in ('default_limit', 'default_interval', 'timeout_minutes')}
+            values = {'default_schedule': body.default_schedule}
             if cookies is not None:
                 values['x_cookies'] = cookies
             for key, value in values.items():

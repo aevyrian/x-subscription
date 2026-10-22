@@ -1,12 +1,13 @@
 import tempfile
 import time
+from datetime import datetime
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 
 from fastapi.testclient import TestClient
 
 from xarchive.app import create_app
-from xarchive.store import Store, target
+from xarchive.store import Store, target, next_update, LOCAL_TIME
 from xarchive.worker import DownloadError, Interrupted, Worker
 
 
@@ -19,7 +20,7 @@ class CoreTests(unittest.TestCase):
         self.tmp.cleanup()
 
     def test_targets(self):
-        self.assertEqual(target('@Example')['url'], 'https://x.com/example/tweets')
+        self.assertEqual(target('@Example')['url'], 'https://x.com/example/timeline')
         self.assertEqual(target('https://twitter.com/Test/status/123/photo/1?s=20')['post_id'], '123')
         for value in ('https://evil.test/a', 'https://x.com@evil.test/a', 'https://x.com/home', 'https://x.com:999/a', '-oexec', 'https://x.com/a/status/no'):
             with self.assertRaises(ValueError):
@@ -60,11 +61,26 @@ class CoreTests(unittest.TestCase):
         self.assertEqual((row['status'], row['new_posts'], row['new_media']), ('succeeded', 2, 3))
 
     def test_subscription_persists_and_deduplicates(self):
-        self.store.subscribe('@Example', 15, 20)
+        self.store.subscribe('@Example', 'monthly')
         self.store.execute('UPDATE subscriptions SET next_run=0')
         self.store.schedule()
         self.assertEqual(len(self.store.query('SELECT * FROM tasks')), 1)
-        self.assertEqual(Store(self.tmp.name).query('SELECT * FROM subscriptions')[0]['limit_count'], 20)
+        self.assertEqual(Store(self.tmp.name).query('SELECT * FROM subscriptions')[0]['limit_count'], 0)
+
+    def test_calendar_updates_and_one_time(self):
+        january = datetime(2028,1,31,16,45,tzinfo=LOCAL_TIME)
+        february = datetime.fromtimestamp(next_update('monthly', january.timestamp()), LOCAL_TIME)
+        self.assertEqual((february.month, february.day, february.hour), (2,29,16))
+        self.assertEqual(next_update('daily',january.timestamp())-january.timestamp(),86400)
+        self.assertEqual(next_update('weekly',january.timestamp())-january.timestamp(),7*86400)
+        self.store.subscribe('example','once')
+        self.store.execute("UPDATE tasks SET status='succeeded'")
+        self.store.schedule()
+        self.assertEqual(len(self.store.query('SELECT * FROM tasks')),1)
+        sub=self.store.query('SELECT * FROM subscriptions')[0]
+        self.assertEqual((sub['enabled'],sub['schedule']), (0,'once'))
+        with self.assertRaises(ValueError):
+            next_update('hourly')
 
     def test_concurrent_intake_has_one_active_task(self):
         with ThreadPoolExecutor(max_workers=8) as pool:
@@ -102,6 +118,7 @@ class CoreTests(unittest.TestCase):
             response = client.post('/api/v1/tasks', json={'url': '@Example'}, headers={**headers, 'Origin': 'https://x.com'})
             self.assertEqual(response.status_code, 200)
             self.assertEqual(response.json()['task']['user'], 'example')
+            self.assertEqual(response.json()['task']['limit_count'], 0)
             self.assertEqual(client.get('/api/v1/clients', headers=headers).status_code, 403)
             self.assertEqual(client.post('/api/v1/tasks', json={'url': '@Example', 'limit': True}, headers=headers).status_code, 422)
             self.assertNotIn('test-only-password', client.post('/api/v1/auth/login', json={'password': 'test-only-password', 'bad': True}).text)

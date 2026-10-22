@@ -69,7 +69,7 @@ class Engine:
                 'retries': 2, 'timeout': 30,
                 'postprocessors': [{'name': 'metadata', 'event': 'post', 'filename': '{tweet_id}.json'}],
                 'twitter': {'cookies': self.store.setting('x_cookies', {}), 'text-tweets': True,
-                            'retweets': False, 'quoted': False, 'ratelimit': 'abort', 'retries-api': 2,
+                            'retweets': False, 'quoted': False, 'ratelimit': 'wait', 'retries-api': 2,
                             'videos': True, 'articles': False}},
             'output': {'mode': 'null', 'progress': False},
         }
@@ -80,16 +80,24 @@ class Engine:
         settings = self.config(task)
         fd, filename = tempfile.mkstemp(prefix='.run-', suffix='.json', dir=self.store.config)
         process = reader = None
-        lines, count = deque(maxlen=40), [0]
+        lines, count, scanned = deque(maxlen=40), [0], [0]
         timed_out = False
+
+        def index_saved():
+            posts, media = index_folder(self.store, task['user'])
+            self.store.execute('''UPDATE tasks SET new_posts=new_posts+?,new_media=new_media+?,scanned_posts=?
+                                  WHERE id=?''', (posts, media, scanned[0], task['id']))
+
         try:
             with os.fdopen(fd, 'w', encoding='utf-8') as stream:
                 os.chmod(filename, 0o600)
                 json.dump(settings, stream)
             command = [sys.executable, '-m', 'gallery_dl', '--config-ignore', '-c', filename,
                        '--no-input', '--no-colors', '--windows-filenames',
-                       '--post-range', '1-' + str(task['limit_count']),
-                       '--Print', 'after:XARCHIVE_SAVED', task['url']]
+                       '--Print', 'after:XARCHIVE_SAVED ', '--Print', 'post:XARCHIVE_POST ']
+            if task['limit_count']:
+                command += ['--post-range', '1-' + str(task['limit_count'])]
+            command.append(task['url'])
             process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                        stderr=subprocess.STDOUT, text=True, encoding='utf-8', errors='replace')
 
@@ -97,22 +105,30 @@ class Engine:
                 for line in iter(lambda: process.stdout.readline(8192), ''):
                     if line.strip() == 'XARCHIVE_SAVED':
                         count[0] += 1
+                    elif line.strip() == 'XARCHIVE_POST':
+                        scanned[0] += 1
                     else:
                         lines.append(line)
 
             reader = threading.Thread(target=read_output, daemon=True)
             reader.start()
-            deadline = time.monotonic() + self.store.setting('timeout_minutes', 60) * 60
+            minutes = self.store.setting('timeout_minutes', 0)
+            deadline = time.monotonic() + minutes * 60 if minutes else None
+            last_index = time.monotonic()
             reported = -1
             while process.poll() is None:
                 if interrupted():
                     raise Interrupted()
-                if time.monotonic() >= deadline:
+                if deadline and time.monotonic() >= deadline:
                     timed_out = True
                     break
                 if count[0] != reported:
                     progress(count[0])
+                    self.store.execute('UPDATE tasks SET scanned_posts=? WHERE id=?', (scanned[0],task['id']))
                     reported = count[0]
+                if time.monotonic() - last_index >= 5:
+                    index_saved()
+                    last_index = time.monotonic()
                 time.sleep(0.25)
             if timed_out:
                 raise DownloadError('任务超过设置的运行时限，稍后重试；已保存内容会保留')
@@ -122,6 +138,8 @@ class Engine:
                 raise Interrupted()
             if process.returncode:
                 raise DownloadError(classify_error(''.join(lines), process.returncode))
+            if not scanned[0]:
+                raise DownloadError('没有读取到帖子。博主可能没有内容、访问受限，或 Cookie 已失效')
         finally:
             if process and process.poll() is None:
                 process.terminate()
@@ -135,8 +153,5 @@ class Engine:
             if process and process.stdout:
                 process.stdout.close()
             Path(filename).unlink(missing_ok=True)
-            posts, media = index_folder(self.store, task['user'])
-            # Preserve partial downloads and counts across errors, retries and cancellation.
-            self.store.execute('UPDATE tasks SET new_posts=new_posts+?,new_media=new_media+? WHERE id=?',
-                               (posts, media, task['id']))
+            index_saved()
         return 0, 0

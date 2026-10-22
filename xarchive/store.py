@@ -3,12 +3,29 @@ import re
 import sqlite3
 import time
 import uuid
+import calendar
+from datetime import datetime, timedelta, timezone
 from contextlib import contextmanager
 from pathlib import Path
 from urllib.parse import urlsplit
 
 RESERVED = set('home explore search settings i notifications messages compose intent login logout signup tos privacy jobs about download'.split())
 ACTIVE = ('queued', 'running', 'retry')
+SCHEDULES = ('once', 'daily', 'weekly', 'monthly')
+LOCAL_TIME = timezone(timedelta(hours=8))
+
+
+def next_update(schedule, timestamp=None):
+    if schedule not in SCHEDULES:
+        raise ValueError('更新频率只支持一次性、每天、每周或每月')
+    if schedule == 'once':
+        return 0
+    current = datetime.fromtimestamp(time.time() if timestamp is None else timestamp, LOCAL_TIME)
+    if schedule == 'monthly':
+        year, month = current.year + (current.month == 12), current.month % 12 + 1
+        return current.replace(year=year, month=month,
+                               day=min(current.day, calendar.monthrange(year, month)[1])).timestamp()
+    return (current + timedelta(days=1 if schedule == 'daily' else 7)).timestamp()
 
 
 def target(value):
@@ -27,8 +44,8 @@ def target(value):
                 or not re.fullmatch(r'[A-Za-z0-9_]{1,15}', p[0]) or p[0].lower() in RESERVED):
             raise ValueError()
         user = p[0].lower()
-        if len(p) == 1 or (len(p) == 2 and p[1] in ('media', 'tweets', 'with_replies')):
-            return dict(user=user, post_id=None, url=f'https://x.com/{user}/tweets')
+        if len(p) == 1 or (len(p) == 2 and p[1] in ('media', 'tweets', 'timeline', 'with_replies')):
+            return dict(user=user, post_id=None, url=f'https://x.com/{user}/timeline')
         if (len(p) in (3, 5) and p[1] == 'status' and re.fullmatch(r'[0-9]{1,25}', p[2])
                 and (len(p) == 3 or (p[3] in ('photo', 'video') and p[4].isdigit()))):
             return dict(user=user, post_id=p[2], url=f'https://x.com/{user}/status/{p[2]}')
@@ -65,7 +82,8 @@ class Store:
                     WHERE status IN ('queued','running','retry');
                 CREATE TABLE IF NOT EXISTS subscriptions (
                     user TEXT PRIMARY KEY REFERENCES bloggers(user), enabled INTEGER NOT NULL DEFAULT 1,
-                    interval_minutes INTEGER NOT NULL DEFAULT 360, limit_count INTEGER NOT NULL DEFAULT 100,
+                    interval_minutes INTEGER NOT NULL DEFAULT 43200, limit_count INTEGER NOT NULL DEFAULT 0,
+                    schedule TEXT NOT NULL DEFAULT 'monthly',
                     next_run REAL NOT NULL, last_task TEXT);
                 CREATE TABLE IF NOT EXISTS posts (
                     id TEXT PRIMARY KEY, user TEXT NOT NULL, display_name TEXT NOT NULL DEFAULT '',
@@ -80,6 +98,18 @@ class Store:
                 CREATE TABLE IF NOT EXISTS clients (
                     id TEXT PRIMARY KEY, name TEXT NOT NULL, digest TEXT NOT NULL UNIQUE, created REAL NOT NULL);
             ''')
+            columns = {r['name'] for r in db.execute('PRAGMA table_info(subscriptions)')}
+            if 'schedule' not in columns:
+                db.execute("ALTER TABLE subscriptions ADD COLUMN schedule TEXT NOT NULL DEFAULT 'monthly'")
+                for row in db.execute('SELECT user,interval_minutes FROM subscriptions').fetchall():
+                    cadence = {1440:'daily', 10080:'weekly'}.get(row['interval_minutes'], 'monthly')
+                    db.execute('UPDATE subscriptions SET schedule=?,limit_count=0,next_run=? WHERE user=?',
+                               (cadence, next_update(cadence), row['user']))
+            if 'scanned_posts' not in {r['name'] for r in db.execute('PRAGMA table_info(tasks)')}:
+                db.execute('ALTER TABLE tasks ADD COLUMN scanned_posts INTEGER NOT NULL DEFAULT 0')
+            if not db.execute("SELECT 1 FROM settings WHERE key='all_downloads_v2'").fetchone():
+                db.execute("INSERT INTO settings VALUES ('all_downloads_v2','true')")
+                db.execute("INSERT INTO settings VALUES ('timeout_minutes','0') ON CONFLICT(key) DO UPDATE SET value='0'")
 
     @contextmanager
     def connect(self):
@@ -111,16 +141,16 @@ class Store:
     def add_blogger(self, user, db):
         db.execute('INSERT OR IGNORE INTO bloggers(user,created) VALUES (?,?)', (user, time.time()))
 
-    def submit(self, value, limit=100, source='website', db=None):
+    def submit(self, value, limit=0, source='website', db=None):
         parsed = target(value)
-        if type(limit) is not int or not 1 <= limit <= 10000:
-            raise ValueError('下载范围需为 1–10000 条帖子')
+        if type(limit) is not int or not 0 <= limit <= 10000:
+            raise ValueError('无效的下载范围')
         if db is None:
             with self.connect() as connection:
                 connection.execute('BEGIN IMMEDIATE')
                 return self.submit(value, limit, source, connection)
-        existing = db.execute("SELECT * FROM tasks WHERE url=? AND status IN ('queued','running','retry')",
-                              (parsed['url'],)).fetchone()
+        existing = db.execute("SELECT * FROM tasks WHERE user=? AND post_id IS ? AND status IN ('queued','running','retry')",
+                              (parsed['user'], parsed['post_id'])).fetchone()
         if existing:
             return dict(existing), True
         self.add_blogger(parsed['user'], db)
@@ -130,30 +160,33 @@ class Store:
                    (identifier, parsed['user'], parsed['post_id'], parsed['url'], limit, source, now, now))
         return dict(db.execute('SELECT * FROM tasks WHERE id=?', (identifier,)).fetchone()), False
 
-    def subscribe(self, value, interval=360, limit=100):
+    def subscribe(self, value, schedule='monthly'):
         parsed = target(value)
         if parsed['post_id']:
             raise ValueError('订阅需要博主主页')
-        if type(interval) is not int or not 15 <= interval <= 43200:
-            raise ValueError('订阅间隔需为 15–43200 分钟')
+        due = next_update(schedule)
         with self.connect() as db:
             db.execute('BEGIN IMMEDIATE')
-            task, duplicate = self.submit(parsed['url'], limit, 'subscription', db)
-            db.execute('''INSERT INTO subscriptions(user,interval_minutes,limit_count,next_run,last_task)
-                          VALUES (?,?,?,?,?) ON CONFLICT(user) DO UPDATE SET enabled=1,
-                          interval_minutes=excluded.interval_minutes,limit_count=excluded.limit_count,
-                          next_run=excluded.next_run,last_task=excluded.last_task''',
-                       (parsed['user'], interval, limit, time.time() + interval * 60, task['id']))
+            task, duplicate = self.submit(parsed['url'], 0, 'subscription', db)
+            db.execute('''INSERT INTO subscriptions(user,enabled,limit_count,next_run,last_task,schedule)
+                          VALUES (?,?,?,?,?,?) ON CONFLICT(user) DO UPDATE SET enabled=excluded.enabled,
+                          limit_count=0,next_run=excluded.next_run,last_task=excluded.last_task,schedule=excluded.schedule''',
+                       (parsed['user'], schedule != 'once', 0, due, task['id'], schedule))
         return task, duplicate
+
+    def edit_subscription(self, user, schedule, enabled=True):
+        due = next_update(schedule)
+        return self.execute('UPDATE subscriptions SET schedule=?,enabled=?,limit_count=0,next_run=? WHERE user=?',
+                            (schedule, enabled and schedule != 'once', due, user))
 
     def schedule(self):
         now = time.time()
         with self.connect() as db:
             db.execute('BEGIN IMMEDIATE')
-            for sub in db.execute('SELECT * FROM subscriptions WHERE enabled=1 AND next_run<=?', (now,)).fetchall():
-                task, _ = self.submit(sub['user'], sub['limit_count'], 'subscription', db)
+            for sub in db.execute("SELECT * FROM subscriptions WHERE enabled=1 AND schedule!='once' AND next_run<=?", (now,)).fetchall():
+                task, _ = self.submit(sub['user'], 0, 'subscription', db)
                 db.execute('UPDATE subscriptions SET next_run=?,last_task=? WHERE user=?',
-                           (now + sub['interval_minutes'] * 60, task['id'], sub['user']))
+                           (next_update(sub['schedule'], now), task['id'], sub['user']))
 
     def recover(self):
         self.execute("""UPDATE tasks SET status='queued', started=NULL, finished=NULL, error=NULL,
