@@ -23,7 +23,7 @@ async function api(path,method='GET',body){
   return data;
 }
 function empty(title,text,add=false){return `<div class="empty"><h2>${esc(title)}</h2><p>${esc(text)}</p>${add?'<button class="primary" data-action="add">添加内容</button>':''}</div>`;}
-function showAuth(setup){setupRequired=setup;$('shell').hidden=true;$('auth-screen').hidden=false;$('auth-title').textContent=setup?'从这里开始':'欢迎回来';$('auth-description').textContent=setup?'设置一个网站密码，进入你的私人时间线。':'登录你的私人 X 归档。';$('auth-submit').textContent=setup?'设置密码并进入':'登录';$('password').autocomplete=setup?'new-password':'current-password';}
+function showAuth(setup){setupRequired=setup;$('shell').hidden=true;$('auth-screen').hidden=false;$('auth-title').textContent=setup?'从这里开始':'欢迎回来';$('auth-description').textContent=setup?'设置一个网站密码，打开你的私人归档。':'打开你的私人归档。';$('auth-submit').textContent=setup?'设置密码并进入':'登录';$('password').autocomplete=setup?'new-password':'current-password';}
 async function enter(){settings=await api('/settings');$('auth-screen').hidden=true;$('shell').hidden=false;$('password').value='';await route();await overview();}
 async function overview(){
   const [data,people]=await Promise.all([api('/stats'),api('/bloggers')]);
@@ -53,14 +53,10 @@ async function route(){
 }
 function pagination(count,size){$('pagination').hidden=count<=size&&!state.offset;$('previous').disabled=!state.offset;$('next').disabled=state.offset+size>=count;$('page-number').textContent=`第 ${Math.floor(state.offset/size)+1} 页`;}
 function mediaHTML(m){return m.kind==='video'?`<video src="${esc(m.url)}" controls preload="metadata" playsinline aria-label="归档视频"></video>`:`<img src="${esc(m.url)}" alt="归档图片" loading="lazy" decoding="async">`;}
-document.addEventListener('load',event=>{
-  const image=event.target;
-  if(image instanceof HTMLImageElement)image.closest('.media-grid.count-1')?.classList.toggle('tall-image',image.naturalHeight>image.naturalWidth*4/3);
-},true);
 function tagsHTML(p){return p.tags?`<div class="tag-list">${p.tags.split(',').filter(Boolean).map(tag=>`<button class="tag" data-action="tag" data-tag="${esc(tag)}">#${esc(tag)}</button>`).join('')}</div>`:'';}
 function postCard(p){
   const media=p.media.slice(0,4),count=media.length;
-  return `<article class="post-card"><a class="post-avatar" href="${esc(p.url)}" target="_blank" rel="noopener noreferrer" aria-label="在 X 打开这条帖子">${avatar(p.user,p.display_name)}</a><div class="post-main"><div class="post-author"><button class="author-name" data-action="user" data-user="${esc(p.user)}">${esc(p.display_name||p.user)}</button><span class="author-meta">@${esc(p.user)} · ${esc(date(p.posted_at||p.added))}</span><button class="post-menu icon-button" data-action="share" data-id="${p.id}" aria-label="分享帖子">${icon('more')}</button></div><p class="post-text">${esc(p.content)}</p>${count?`<div class="media-grid count-${count}">${media.map((m,i)=>m.kind==='video'?`<div class="media-tile">${mediaHTML(m)}<button class="expand-video" data-action="detail" data-id="${p.id}" data-index="${i}" aria-label="全屏查看视频">${icon('external')}</button></div>`:`<button class="media-tile" data-action="detail" data-id="${p.id}" data-index="${i}" aria-label="查看图片 ${i+1}">${mediaHTML(m)}${i===3&&p.media.length>4?`<span class="media-overflow">＋${p.media.length-4}</span>`:''}</button>`).join('')}</div>`:''}${tagsHTML(p)}${p.note?`<p class="post-note">${esc(p.note)}</p>`:''}<div class="post-footer"><button data-action="edit-post" data-id="${p.id}" aria-label="编辑标签和备注">${icon('comment')}<span>备注</span></button><button class="${p.favorite?'selected':''}" data-action="favorite" data-id="${p.id}" aria-label="${p.favorite?'取消收藏':'收藏'}" aria-pressed="${!!p.favorite}">${icon('bookmark')}<span>${p.favorite?'已收藏':'收藏'}</span></button><button data-action="detail" data-id="${p.id}" ${!p.media.length?'disabled':''}>${icon('image')}<span>${p.media.length} 份媒体</span></button><a href="${esc(p.url)}" target="_blank" rel="noopener noreferrer" aria-label="打开原帖">${icon('external')}</a></div></div></article>`;
+  return `<article class="post-card"><div class="post-author"><a class="post-avatar" href="${esc(p.url)}" target="_blank" rel="noopener noreferrer" aria-label="在 X 打开这条帖子">${avatar(p.user,p.display_name)}</a><div class="post-identity"><button class="author-name" data-action="user" data-user="${esc(p.user)}">${esc(p.display_name||p.user)}</button><span class="author-meta">@${esc(p.user)} · ${esc(date(p.posted_at||p.added))}</span></div><button class="post-menu icon-button" data-action="share" data-id="${p.id}" aria-label="分享帖子">${icon('more')}</button></div><p class="post-text">${esc(p.content)}</p>${count?`<div class="media-grid count-${count}">${media.map((m,i)=>m.kind==='video'?`<div class="media-tile">${mediaHTML(m)}<button class="expand-video" data-action="detail" data-id="${p.id}" data-index="${i}" aria-label="全屏查看视频">${icon('external')}</button></div>`:`<button class="media-tile" data-action="detail" data-id="${p.id}" data-index="${i}" aria-label="查看图片 ${i+1}">${mediaHTML(m)}${i===3&&p.media.length>4?`<span class="media-overflow">＋${p.media.length-4}</span>`:''}</button>`).join('')}</div>`:''}${tagsHTML(p)}${p.note?`<p class="post-note">${esc(p.note)}</p>`:''}<div class="post-footer"><button data-action="edit-post" data-id="${p.id}" aria-label="编辑标签和备注">${icon('comment')}<span>备注</span></button><button class="${p.favorite?'selected':''}" data-action="favorite" data-id="${p.id}" aria-label="${p.favorite?'取消收藏':'收藏'}" aria-pressed="${!!p.favorite}">${icon('bookmark')}<span>${p.favorite?'已收藏':'收藏'}</span></button><button data-action="detail" data-id="${p.id}" ${!p.media.length?'disabled':''}>${icon('image')}<span>${p.media.length} 份媒体</span></button><a href="${esc(p.url)}" target="_blank" rel="noopener noreferrer" aria-label="打开原帖">${icon('external')}</a></div></article>`;
 }
 async function renderArchive(){const p=new URLSearchParams({...state,favorite:state.view==='favorites',limit:30,seed:feedSeed,snapshot:feedSnapshot});p.delete('view');p.delete('section');const data=await api('/posts?'+p);feedSnapshot=data.snapshot;posts=new Map(data.items.map(p=>[p.id,p]));total=data.total;if(!data.items.length)return empty(state.view==='favorites'?'你的书签，从这里开始':'这里还没有帖子',state.q||state.user||state.tag||state.post?'没有找到符合条件的内容，试试清除筛选。':'添加一位博主，或保存一条喜欢的帖子。',true);return data.items.map(postCard).join('');}
 async function renderTasks(){
@@ -93,7 +89,7 @@ async function renderSettings(){
     const clients=await api('/clients');
     body=`<div class="settings-heading"><h2>连接与扩展</h2><p>在 X 页面直接保存帖子、添加博主或打开归档。</p></div><div class="settings-body"><a href="/integrations/xarchive.user.js" target="_blank" rel="noopener">安装 / 更新 ScriptCat 浮窗 ↗</a><p class="muted">安装后填写本站地址和下面生成的连接凭据。X Cookie 始终保留在服务端。</p><div class="connection"><form id="client-form"><label>连接名称<input id="client-name" maxlength="60" placeholder="例如：我的电脑" required></label><button type="submit">创建连接凭据</button></form><div id="new-token" hidden><p class="muted">只显示一次，请复制到浮窗的连接设置。</p><div class="credentials"><input id="token-value" type="password" readonly aria-label="新连接凭据"><button id="copy-token" type="button">复制</button></div></div><div class="connection">${clients.items.map(c=>`<div class="client-row"><div>${esc(c.name)}<small>${date(c.created)}</small></div><button class="danger" data-action="revoke-client" data-id="${c.id}">撤销</button></div>`).join('')||'<p class="muted">暂无连接。</p>'}</div></div></div>`;
   }
-  if(section==='about')body=`<div class="settings-heading"><h2>拾存</h2><p>你的私人 X 时间线。</p></div><div class="settings-row"><span>下载引擎</span><span class="muted">gallery-dl ${esc(settings.engine_version)}</span></div><div class="settings-body"><p>帖子、图片和视频保存在自己的存储中；收藏、标签和备注也会一直保留。</p><p class="muted">数据位置</p><div class="data-path">${esc(settings.data_dir)}</div><p class="muted">${settings.legacy_attached?'旧媒体通过只读卷接入。备份时同时保留旧媒体目录和新版数据目录；计划与登录设置保存在新版数据中。':'备份整个数据目录可同时保留归档、计划和登录设置。'}</p></div>`;
+  if(section==='about')body=`<div class="settings-heading"><h2>拾存</h2><p>喜欢的，留下来。</p></div><div class="settings-row"><span>下载引擎</span><span class="muted">gallery-dl ${esc(settings.engine_version)}</span></div><div class="settings-body"><p>帖子、图片和视频保存在自己的存储中；收藏、标签和备注也会一直保留。</p><p class="muted">数据位置</p><div class="data-path">${esc(settings.data_dir)}</div><p class="muted">${settings.legacy_attached?'旧媒体通过只读卷接入。备份时同时保留旧媒体目录和新版数据目录；计划与登录设置保存在新版数据中。':'备份整个数据目录可同时保留归档、计划和登录设置。'}</p></div>`;
   return `<div class="settings-layout"><nav class="settings-nav" aria-label="设置分类">${Object.entries(sections).map(([key,title])=>`<button class="${section===key?'active':''}" data-settings="${key}">${title}${icon('chevron')}</button>`).join('')}</nav><section class="settings-panel">${body}</section></div>`;
 }
 function bindSettings(){
@@ -160,16 +156,17 @@ $('logout').onclick=async()=>{try{await api('/auth/logout','POST');showAuth(fals
 $('previous').onclick=()=>navigate(state.view,{...filters(),offset:Math.max(0,state.offset-(state.view==='tasks'?50:30))});
 $('next').onclick=()=>navigate(state.view,{...filters(),offset:state.offset+(state.view==='tasks'?50:30)});
 window.addEventListener('popstate',()=>route().catch(handleError));
-// Tall sidebars travel with the page until either edge reaches the viewport.
-const sidebars=[...document.querySelectorAll('.sidebar,.right-sidebar')].map(element=>({element,top:0}));
+// A tall collection rail follows the scroll until either edge reaches the viewport.
+const sidebars=[...document.querySelectorAll('.right-sidebar')].map(element=>({element,top:null}));
 let sidebarScrollY=window.scrollY,sidebarFrame=0;
 function positionSidebars(){
   sidebarFrame=0;
   const y=Math.max(0,window.scrollY),delta=y-sidebarScrollY;
   sidebarScrollY=y;
   for(const sidebar of sidebars){
-    const minimum=Math.min(0,window.innerHeight-sidebar.element.offsetHeight);
-    sidebar.top=Math.max(minimum,Math.min(0,sidebar.top-delta));
+    const maximum=document.querySelector('.masthead').offsetHeight+24;
+    const minimum=Math.min(maximum,window.innerHeight-sidebar.element.offsetHeight-24);
+    sidebar.top=Math.max(minimum,Math.min(maximum,(sidebar.top??maximum)-delta));
     sidebar.element.style.setProperty('--sidebar-top',`${sidebar.top}px`);
   }
 }
