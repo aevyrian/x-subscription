@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         拾存 · X 下载与归档
 // @namespace    xarchive.personal
-// @version      1.1.0
+// @version      1.2.0
 // @description  下载帖子、推送博主、订阅更新，并打开自己的归档。
 // @match        https://x.com/*
 // @match        https://www.x.com/*
@@ -13,6 +13,8 @@
 // @grant        GM_xmlhttpRequest
 // @grant        GM_openInTab
 // @connect      *
+// @downloadURL  http://10.0.0.10:8787/integrations/xarchive.user.js
+// @updateURL    http://10.0.0.10:8787/integrations/xarchive.user.js
 // @run-at       document-idle
 // ==/UserScript==
 
@@ -25,8 +27,7 @@
   const root = host.attachShadow({mode:'closed'});
   root.innerHTML = `
     <style>
-      *{box-sizing:border-box}button,input{font:inherit}button{cursor:pointer;border:1px solid #dce5dc;border-radius:8px;padding:9px 11px;background:white;color:#284e3e}button:hover{background:#eaf1eb}button:disabled{opacity:.45;cursor:default}button:focus-visible,input:focus{outline:2px solid #7daa91;outline-offset:2px}section{font:13px system-ui,"Microsoft YaHei",sans-serif;width:275px;background:#fbfcf9;color:#253d30;border:1px solid #d8e2d8;border-radius:15px;padding:15px;box-shadow:0 8px 35px #142f2929}header{display:flex;align-items:center;justify-content:space-between}h3{font-size:15px;margin:0}header button{border:0;background:transparent;font-size:18px;padding:1px 7px}p{line-height:1.6;margin:12px 0;color:#768574;overflow-wrap:anywhere}.actions{display:grid;gap:7px}.primary{background:#2f7158;color:white;border-color:#2f7158}.primary:hover{background:#275c48}small{font-size:11px;color:#798d7a}label{display:block;margin:12px 0;font-size:11px;color:#6b806e}input{width:100%;padding:8px;border:1px solid #d4dfd4;border-radius:7px;background:white;color:#284d3a;margin-top:6px}#limit,#interval{display:inline-block;width:64px;padding:5px;margin:0 4px}#toggle{width:44px;height:44px;border-radius:14px;background:#254f3e;color:white;box-shadow:0 3px 15px #142f2925;border:1px solid #6b8f79;font-size:21px}#status{min-height:22px;font-size:11px}.foot{display:flex;align-items:center;justify-content:space-between;margin-top:10px}.foot button{font-size:11px;border:0;background:transparent;padding:5px}#save{width:100%;margin-top:8px}[hidden]{display:none!important}
-      select{font:inherit;width:100%;padding:9px;border:1px solid #cfd9de;border-radius:7px;background:#fff;color:#0f1419;margin-top:7px}section{background:#fff;color:#0f1419;border-color:#cfd9de}button{color:#0f1419;border-color:#cfd9de;border-radius:999px}button:hover{background:#eff3f4}.primary,#toggle{background:#1d9bf0;border-color:#1d9bf0;color:#fff}.primary:hover{background:#1a8cd8}p,small,label{color:#536471}
+      *{box-sizing:border-box}button,input,select{font:inherit}button{cursor:pointer;border:1px solid #cfd9de;border-radius:10px;padding:11px 13px;background:white;color:#0f1419}button:hover{background:#f3f6f8}button:disabled{opacity:.45;cursor:default}button:focus-visible,input:focus,select:focus{outline:2px solid #1d9bf0;outline-offset:2px}section{font:13px system-ui,"Microsoft YaHei",sans-serif;width:min(300px,calc(100vw - 36px));max-height:calc(100dvh - 48px);overflow:auto;background:#fff;color:#0f1419;border:1px solid #e1e7eb;border-radius:20px;padding:18px;box-shadow:0 12px 48px #0f141920}header{display:flex;align-items:center;justify-content:space-between}h3{font-size:16px;margin:0}header button{border:0;border-radius:50%;font-size:21px;padding:0;width:30px;height:30px}p{line-height:1.7;margin:14px 0;color:#536471;overflow-wrap:anywhere}.actions{display:grid;gap:8px}.primary{background:#1d9bf0;color:white;border-color:#1d9bf0}.primary:hover{background:#1a8cd8}small{font-size:11px;color:#536471}label{display:block;margin:16px 0 12px;font-size:12px;color:#536471}input,select{width:100%;padding:10px;border:1px solid #cfd9de;border-radius:9px;background:white;color:#0f1419;margin-top:7px}#toggle{width:48px;height:48px;border-radius:50%;background:#1d9bf0;color:white;box-shadow:0 4px 20px #1d9bf038;border:0;font-size:23px}#status{min-height:20px;font-size:12px}.foot{display:flex;align-items:center;justify-content:space-between;gap:8px;border-top:1px solid #eff3f4;padding-top:10px;margin-top:10px}.foot button{font-size:11px;border:0;background:transparent;padding:5px;color:#1d9bf0}#save{width:100%;margin-top:12px}[hidden]{display:none!important}
     </style>
     <button id="toggle" aria-label="打开拾存浮窗" aria-expanded="false" title="拾存 · X 归档">↓</button>
     <section hidden aria-label="拾存下载浮窗">
@@ -35,13 +36,13 @@
         <p id="subject">打开博主主页，或将鼠标移到帖子上。</p>
         <div class="actions">
           <button id="post" class="primary">下载当前帖子</button>
-          <button id="profile" title="保存此博主的全部可读取内容">下载博主全部内容</button>
+          <button id="profile" title="保存此博主的全部可读取内容">添加博主订阅</button>
           <button id="archive">打开对应归档 ↗</button>
         </div>
         <label>什么时候更新 <select id="schedule" aria-label="更新频率"><option value="monthly">每月一次</option><option value="weekly">每周一次</option><option value="daily">每天一次</option><option value="once">仅下载这一次</option></select></label>
       </div>
       <form id="settings-view" hidden>
-        <label>归档网站地址<input id="server" type="url" placeholder="http://127.0.0.1:8787" required></label>
+        <label>归档网站地址<input id="server" type="url" placeholder="http://10.0.0.10:8787" required></label>
         <label>网站设置中生成的连接凭据<input id="credential" type="password" autocomplete="off" placeholder="填写新凭据；留空保留当前值"></label>
         <small>浮窗仅保存连接凭据，X Cookie 在网站设置中填写。</small>
         <button id="save" class="primary" type="submit">保存连接</button>
@@ -51,7 +52,7 @@
     </section>`;
   document.body.appendChild(host);
   const $ = id => root.getElementById(id);
-  let base = String(GM_getValue('server','')), token = String(GM_getValue('token',''));
+  let base = String(GM_getValue('server','http://10.0.0.10:8787')), token = String(GM_getValue('token',''));
   let hovered = null, lastURL = location.href, timer = null, pollingGeneration = 0, busy = false;
   $('schedule').value = GM_getValue('schedule','monthly');
 
@@ -72,6 +73,7 @@
     $('subject').textContent = item ? '@' + item.user + (item.post ? ' · 当前选中帖子' : ' · 博主主页') : '打开博主主页，或将鼠标移到帖子上。';
     $('post').disabled = busy || !item?.post;
     $('profile').disabled = busy || !item?.user;
+    $('profile').textContent = $('schedule').value === 'once' ? '下载博主全部内容' : '添加博主订阅';
     $('archive').disabled = !item?.user;
     $('connection').textContent = base && token ? '连接已配置' : '尚未连接';
   }
@@ -91,7 +93,7 @@
     event.preventDefault();
     try {
       const url = new URL($('server').value.trim());
-      if (!['http:','https:'].includes(url.protocol) || url.username || url.password || url.pathname !== '/' || url.search || url.hash) throw Error('请填写网站根地址，例如 http://127.0.0.1:8787');
+      if (!['http:','https:'].includes(url.protocol) || url.username || url.password || url.pathname !== '/' || url.search || url.hash) throw Error('请填写网站根地址，例如 http://10.0.0.10:8787');
       const value = $('credential').value.trim();
       if ((!value && (!token || url.origin !== base)) || value.length > 256) throw Error('请填写此网站生成的连接凭据。');
       base = url.origin; token = value || token;
@@ -167,6 +169,7 @@
   }
   $('post').onclick=()=>submit('download',true);
   $('profile').onclick=()=>submit('subscribe');
+  $('schedule').onchange=update;
   $('archive').onclick=()=>{if(!configured())return;update();const item=selected();if(item)GM_openInTab(base+'/?'+(item.post?'post='+encodeURIComponent(item.post):'user='+encodeURIComponent(item.user)),{active:true});};
   update(); const observer=setInterval(update,1000);
   window.addEventListener('pagehide',()=>{clearInterval(observer);clearTimeout(timer);++pollingGeneration;});

@@ -1,7 +1,7 @@
 name: xarchive
 services:
   archive:
-    image: xarchive:2026.10.22-profiles
+    image: xarchive:2026.10.22-ui-scriptcat
     container_name: xarchive
     init: true
     user: "1000:1001"

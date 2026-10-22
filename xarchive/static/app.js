@@ -40,9 +40,9 @@ async function route(){
   $('shell').classList.toggle('archive-view',archive);$('content').classList.toggle('archive-feed',archive);$('shell').classList.toggle('settings-view',state.view==='settings');$('page-title').textContent=labels[state.view];
   document.querySelectorAll('[data-nav]').forEach(b=>b.classList.toggle('active',b.dataset.nav===state.view));
   $('archive-filters').hidden=!archive;$('pagination').hidden=true;$('filter-context').hidden=true;
-  $('search').value=state.q;document.querySelectorAll('[data-kind]').forEach(b=>b.classList.toggle('active',b.dataset.kind===state.kind));
+  $('search').value=state.q;$('right-search').value=state.q;document.querySelectorAll('[data-kind]').forEach(b=>b.classList.toggle('active',b.dataset.kind===state.kind));
   const clear=state.user||state.post||state.tag||state.q||state.kind;$('clear-filters').hidden=!clear;
-  if(archive&&clear){$('filter-context').hidden=false;$('filter-context').textContent=[state.user&&'@'+state.user,state.post&&'单条帖子',state.tag&&'#'+state.tag,state.q&&'搜索：'+state.q].filter(Boolean).join(' · ');}
+  const context=[state.user&&'@'+state.user,state.post&&'单条帖子',state.tag&&'#'+state.tag,state.q&&'搜索：'+state.q].filter(Boolean).join(' · ');$('filter-context').hidden=!archive||!context;$('filter-context').textContent=context;
   let html;
   if(archive)html=await renderArchive();else if(state.view==='tasks')html=await renderTasks();else if(state.view==='bloggers')html=await renderBloggers();else if(state.view==='subscriptions')html=await renderSubscriptions();else html=await renderSettings();
   if(sequence!==renderSequence)return;

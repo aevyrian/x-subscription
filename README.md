@@ -23,7 +23,7 @@ python -m venv .venv
 ## 日常使用
 
 - 网站添加帖子或博主，默认下载全部可读取的内容；没有数量选项。支持图片、视频、纯文字帖、书签、标签、备注、搜索与筛选。
-- 首页始终是单列，按窗口宽度调整阅读区；全部归档随机混排，一轮内分页保持稳定，「换一批」重新随机。博主显示原头像，在博主页点星标即可进入首页精选快捷栏。
+- 首页始终是单列，按窗口宽度调整阅读区；全部归档随机混排，一轮内分页保持稳定，「换一批」重新随机。博主显示原头像，点星标进入精选；桌面右栏直接访问，窄屏点「精选」。首页仅整页滚动，单张媒体按原比例展示。
 - 任务依次执行，失败退避重试（最多 3 次），可以取消或手动重试。重启重新扫描未完成对象，gallery-dl 跳过已有媒体。
 - 更新频率只有每月、每周、每天和一次性，默认每月。每月按日历日期计算，月末取目标月份最后一天；使用 Asia/Taipei 时间。单帖始终只下载一次。
 - gallery-dl 使用完整时间线并接续搜索较旧内容，受 X 可见性及平台返回范围限制。遇限流等待恢复，可取消；默认没有整任务时限，单次网络请求仍有超时。下载过程中每 5 秒更新本地索引。
@@ -36,14 +36,14 @@ python -m venv .venv
 
 安装 `requirements-dev.txt` 后执行 `.venv/Scripts/python.exe -m unittest discover -s tests -v`；JavaScript 用 `node --check` 检查。引擎参数参考 [gallery-dl 官方文档](https://gdl-org.github.io/docs/configuration.html)。
 
-已试跑 API、队列、日历计划、升级后登录与收藏保留、实际 gallery-dl 下载及去重、X 风格桌面/手机网页和合成页面浮窗；已使用用户提供的 X Cookie 检查真实单帖。真实 ScriptCat 扩展仍待联调。本机无 Docker；镜像已在飞牛构建并启动。没有推送或合并。
+已试跑 API、队列、日历计划、升级后登录与收藏保留、实际 gallery-dl 下载及去重、桌面/手机尺寸网页。2026-10-22 在 ego 浏览器真实 ScriptCat 安装 1.2.0 并连接飞牛，从 X 页面提交单帖与博主订阅：单帖读取1条，博主检查64条，均成功去重；每月计划正常保留。空账号试订阅已移除，零可读帖子仍会报错；手机仅模拟尺寸。本机无 Docker；镜像在飞牛运行。没有推送或合并。
 
 ## 飞牛现行部署
 
 入口 `http://10.0.0.10:8787`，现行 Compose 在 `/vol1/1000/Docker/XArchive/compose.yaml`，模板为 `compose.nas.yaml`。只绑定 NAS 局域网地址，旧 Reader 的 9090 不变。
 新版配置在该目录 `config/`，新下载在 `/vol3/1000/影视/XArchive/downloads`；旧 `/vol3/1000/影视/x/twitter` 只读挂载为 `/legacy`，由 `XARCHIVE_LEGACY_MEDIA` 指定。备份须分别保留新配置、新媒体和旧媒体；旧容器及旧目录未修改或停用。
 迁移前订阅、去重库和新库备份在新项目 `backups/20261022-before-migration/`，含登录信息，不公开。停止新版用 `docker compose -f /vol1/1000/Docker/XArchive/compose.yaml down`，不加 `-v`；这不会停止旧 Reader 或 gallery-dl。
-NAS 保留了离线安装包及 `source/Dockerfile.offline`，无需重建旧下载器。浮窗的站点地址改为上述 NAS 地址，原连接凭据继续有效。
+NAS 保留了离线安装包及 `source/Dockerfile.offline`，无需重建旧下载器。浮窗默认站点及更新地址指向上述 NAS 地址；已在 ego 脚本猫配置独立连接，Cookie 不进入脚本。当前镜像 `xarchive:2026.10.22-ui-scriptcat`，改版前新版数据库与页面备份在 `backups/20261022-before-ui-scriptcat/`。
 
 2026-10-22 升级前的本地数据库备份：`.work/rework-20261022/before-v2.sqlite3`，包含私有登录信息，不入 Git。恢复前停止服务；当前媒体文件保持原位。
 
