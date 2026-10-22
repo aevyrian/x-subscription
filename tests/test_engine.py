@@ -70,12 +70,14 @@ class EngineTests(unittest.TestCase):
             self.store.set_setting('x_cookies', {'auth_token': 'test-only'})
             engine = Engine(self.store)
             config = engine.config(job)
-            config['extractor']['filename'] = '123_1.{extension}'
-            config['extractor']['postprocessors'] = []
+            config['extractor']['filename'] = '{tweet_id}_1.{extension}'
+            config['extractor']['keywords'] = {'tweet_id':123, 'author':{'name':'example','nick':'Fixture'}, 'content':'Local engine fixture'}
             with patch.object(engine, 'config', return_value=config):
                 engine(job, lambda: False, lambda n: None)
                 downloaded = self.store.downloads / 'example' / '123_1.jpg'
                 self.assertEqual(downloaded.read_bytes(), image)
+                self.assertEqual(list_posts(self.store)['total'], 1)
+                self.assertEqual(len(list_posts(self.store)['items'][0]['media']), 1)
                 modified = downloaded.stat().st_mtime_ns
                 engine(job, lambda: False, lambda n: None)
                 self.assertEqual(downloaded.stat().st_mtime_ns, modified)

@@ -1,6 +1,7 @@
 import tempfile
 import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 
 from fastapi.testclient import TestClient
 
@@ -64,6 +65,25 @@ class CoreTests(unittest.TestCase):
         self.store.schedule()
         self.assertEqual(len(self.store.query('SELECT * FROM tasks')), 1)
         self.assertEqual(Store(self.tmp.name).query('SELECT * FROM subscriptions')[0]['limit_count'], 20)
+
+    def test_concurrent_intake_has_one_active_task(self):
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            results = list(pool.map(lambda _: self.store.submit('example'), range(8)))
+        self.assertEqual(sum(not duplicate for _, duplicate in results), 1)
+        self.assertEqual(len({job['id'] for job, _ in results}), 1)
+
+    def test_worker_shutdown_resumes_but_user_cancel_does_not(self):
+        job, _ = self.store.submit('example')
+        def interrupt(*args):
+            raise Interrupted()
+        Worker(self.store, interrupt).run_one()
+        row = self.store.query('SELECT * FROM tasks')[0]
+        self.assertEqual((row['status'], row['attempts']), ('queued', 0))
+        def cancel(*args):
+            self.store.cancel(job['id'])
+            raise Interrupted()
+        Worker(self.store, cancel).run_one()
+        self.assertEqual(self.store.query('SELECT status FROM tasks')[0]['status'], 'cancelled')
 
     def test_api_auth_and_shared_intake(self):
         with TestClient(create_app(self.tmp.name, run_worker=False)) as client:
