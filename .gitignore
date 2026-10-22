@@ -9,3 +9,4 @@ data/
 cookies*
 *.log
 .pytest_cache/
+.work/

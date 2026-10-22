@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>拾存 · X 归档</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <script src="/static/app.js" defer></script>
+</head>
+<body>
+  <section id="auth-screen" class="auth-screen" hidden>
+    <div class="auth-card">
+      <div class="brand-icon">拾</div><p class="eyebrow">YOUR OWN LITTLE ARCHIVE</p>
+      <h1 id="auth-title">欢迎回来</h1><p id="auth-description" class="muted">登录你的私人 X 归档。</p>
+      <form id="auth-form">
+        <label>网站密码<input id="password" type="password" minlength="8" maxlength="256" autocomplete="current-password" required></label>
+        <button id="auth-submit" class="primary" type="submit">登录</button>
+        <p id="auth-error" role="alert" class="error"></p>
+      </form>
+      <small>媒体与帖子，留在自己的仓库里。</small>
+    </div>
+  </section>
+  <div id="shell" class="shell" hidden>
+    <aside class="sidebar">
+      <a class="brand" href="/"><span class="brand-icon">拾</span><span>拾存<small>X ARCHIVE</small></span></a>
+      <p class="nav-label">我的仓库</p>
+      <nav aria-label="主要导航">
+        <button data-nav="archive"><span>▦</span>全部归档</button>
+        <button data-nav="favorites"><span>♡</span>我的收藏</button>
+        <button data-nav="bloggers"><span>◎</span>博主</button>
+        <button data-nav="subscriptions"><span>↻</span>订阅</button>
+        <button data-nav="tasks"><span>↓</span>下载任务 <b id="queue-badge" hidden>0</b></button>
+      </nav>
+      <div class="sidebar-bottom">
+        <div class="storage-hint"><span class="live-dot"></span>自己的内容，自己保存</div>
+        <button data-nav="settings"><span>⚙</span>设置与连接</button>
+        <button id="logout"><span>↪</span>退出登录</button>
+      </div>
+    </aside>
+    <main>
+      <header class="topbar"><div><p id="breadcrumb" class="eyebrow">LIBRARY / ALL POSTS</p><h1 id="page-title">全部归档</h1></div><button id="add-task" class="primary">＋ 添加内容</button></header>
+      <section class="intro"><div><span class="live-dot"></span><span id="overview">正在读取仓库…</span></div><button id="refresh" class="quiet">↻ 刷新</button></section>
+      <section id="archive-filters" class="filters" hidden>
+        <form id="search-form" class="search"><label class="sr-only" for="search">搜索归档</label><input id="search" type="search" maxlength="200" placeholder="搜索正文、博主、标签或备注…"><button type="submit">搜索</button></form>
+        <label class="sr-only" for="media-kind">媒体类型</label><select id="media-kind"><option value="">全部类型</option><option value="image">图片</option><option value="video">视频</option></select>
+        <button id="clear-filters" class="quiet" hidden>清除筛选</button>
+      </section>
+      <div id="filter-context" class="filter-context" hidden></div>
+      <section id="content" aria-live="polite"></section>
+      <div id="pagination" class="pagination" hidden><button id="previous">← 上一页</button><span id="page-number"></span><button id="next">下一页 →</button></div>
+      <footer>拾存 · 留下喜欢的每一刻</footer>
+    </main>
+  </div>
+  <dialog id="add-dialog">
+    <form id="intake-form">
+      <div class="dialog-heading"><h2>添加到仓库</h2><button type="button" data-close="add-dialog" class="quiet" aria-label="关闭">×</button></div>
+      <p class="muted">粘贴帖子或博主链接，也可以直接填写 @用户名。</p>
+      <label>X 链接或博主<input id="intake-url" type="text" maxlength="2048" placeholder="https://x.com/username/status/…" required></label>
+      <label>操作<select id="intake-mode"><option value="download">下载帖子 / 博主</option><option value="blogger">仅添加博主管理</option><option value="subscribe">订阅博主并首次下载</option></select></label>
+      <div class="form-row"><label>最近帖子数量<input id="intake-limit" type="number" min="1" max="10000" value="100" required></label><label id="intake-interval-label" hidden>更新间隔（分钟）<input id="intake-interval" type="number" min="15" max="43200" value="360" required></label></div>
+      <p class="muted small">单帖按完整帖子下载；博主每次扫描指定数量的最近帖子，已有媒体由 gallery-dl 去重。</p>
+      <button type="submit" class="primary">添加</button>
+    </form>
+  </dialog>
+  <dialog id="detail-dialog" class="detail-dialog"><div id="detail-content"></div></dialog>
+  <dialog id="edit-dialog"><form id="edit-form"><div class="dialog-heading"><h2 id="edit-title">编辑</h2><button type="button" data-close="edit-dialog" class="quiet" aria-label="关闭">×</button></div><div id="edit-fields"></div><button type="submit" class="primary">保存</button></form></dialog>
+  <div id="toast" class="toast" role="status" hidden></div>
+</body>
+</html>

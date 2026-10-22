@@ -86,7 +86,7 @@ def list_posts(store, q='', user='', post='', favorite=False, tag='', kind='', l
         args.append(kind)
     clause = ' WHERE ' + ' AND '.join(where) if where else ''
     total = store.query('SELECT COUNT(*) n FROM posts' + clause, args)[0]['n']
-    rows = store.query('SELECT * FROM posts' + clause + ' ORDER BY id DESC LIMIT ? OFFSET ?',
+    rows = store.query('SELECT * FROM posts' + clause + ' ORDER BY length(id) DESC,id DESC LIMIT ? OFFSET ?',
                        args + [max(1, min(limit, 100)), max(0, offset)])
     if rows:
         placeholders = ','.join('?' for _ in rows)

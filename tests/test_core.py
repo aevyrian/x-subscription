@@ -68,6 +68,9 @@ class CoreTests(unittest.TestCase):
     def test_api_auth_and_shared_intake(self):
         with TestClient(create_app(self.tmp.name, run_worker=False)) as client:
             self.assertEqual(client.get('/health').status_code, 200)
+            self.assertIn('拾存', client.get('/').text)
+            self.assertEqual(client.get('/static/app.js').status_code, 200)
+            self.assertEqual(client.get('/static/archive.sqlite3').status_code, 404)
             self.assertEqual(client.get('/api/v1/tasks').status_code, 401)
             self.assertEqual(client.post('/api/v1/auth/setup', json={'password': 'test-only-password'}).status_code, 200)
             self.assertEqual(client.post('/api/v1/auth/setup', json={'password': 'test-only-password'}).status_code, 409)

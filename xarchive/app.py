@@ -340,4 +340,10 @@ def create_app(data_dir=None, run_worker=True, runner=None):
             return FileResponse(STATIC / 'index.html')
         return {'message': 'X Archive API is running'}
 
+    @app.get('/static/{filename}')
+    def static_file(filename: str):
+        if filename not in ('app.js', 'style.css'):
+            raise HTTPException(404, '文件不存在')
+        return FileResponse(STATIC / filename)
+
     return app
