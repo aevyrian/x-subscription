@@ -1,6 +1,8 @@
+import base64
 import hashlib
 import hmac
 import os
+import re
 import secrets
 import sqlite3
 import threading
@@ -10,7 +12,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
 
 from .store import Store, target
@@ -81,6 +83,8 @@ def create_app(data_dir=None, run_worker=True, runner=None):
     worker = Worker(store, runner)
     login_lock = threading.Lock()
     failures = []
+    connection_lock = threading.Lock()
+    connection_failures = {}
     public_origin = share_origin()
 
     @asynccontextmanager
@@ -137,10 +141,32 @@ def create_app(data_dir=None, run_worker=True, runner=None):
         header = request.headers.get('authorization', '')
         if header.startswith('Bearer '):
             token = header[7:]
+            if token.startswith('xarchive.'):
+                try:
+                    if len(token) > 1400:
+                        raise ValueError()
+                    encoded = token[9:]
+                    token = base64.b64decode(encoded+'='*(-len(encoded)%4), altchars=b'-_', validate=True).decode('utf-8')
+                except (ValueError, UnicodeError):
+                    raise HTTPException(401, '连接密码格式不正确，请重新填写')
             if len(token) <= 256:
                 rows = store.query('SELECT id FROM clients WHERE digest=?', (digest(token),))
                 if rows:
                     return 'scriptcat:' + rows[0]['id']
+                value = store.setting('connection_password')
+                if value and len(token) >= 8:
+                    address = request.client.host if request.client else ''
+                    with connection_lock:
+                        now = time.time()
+                        recent = [t for t in connection_failures.get(address, []) if t > now-300]
+                        if len(recent) >= 10:
+                            raise HTTPException(429, '连接尝试过多，请 5 分钟后再试')
+                        if hmac.compare_digest(password_hash(token, value['salt']), value['hash']):
+                            connection_failures.pop(address, None)
+                            return 'scriptcat:password'
+                        connection_failures[address] = recent + [now]
+            # An invalid explicit password must not fall back to a browser's login cookie.
+            raise HTTPException(401, '连接密码不正确或已更改，请重新填写')
         session = request.cookies.get('session', '')
         if session and len(session) <= 256 and store.query('SELECT 1 FROM sessions WHERE digest=? AND expires>?', (digest(session), time.time())):
             return 'website'
@@ -310,10 +336,25 @@ def create_app(data_dir=None, run_worker=True, runner=None):
         store.execute('DELETE FROM clients WHERE id=?', (identifier,))
         return {'ok': True}
 
+    @app.put('/api/v1/connection/password')
+    def set_connection_password(body: Password, _=Depends(admin)):
+        salt = secrets.token_hex(16)
+        store.set_setting('connection_password', {'salt': salt, 'hash': password_hash(body.password.get_secret_value(), salt)})
+        with connection_lock:
+            connection_failures.clear()
+        return {'ok': True}
+
+    @app.get('/api/v1/connection/check')
+    def check_connection(who=Depends(identity)):
+        if who == 'website':
+            raise HTTPException(403, '请在脚本中填写连接密码后验证')
+        return {'ok': True, 'method': 'password' if who == 'scriptcat:password' else 'legacy'}
+
     @app.get('/api/v1/settings')
     def settings(_=Depends(admin)):
         import gallery_dl.version
         return {'cookie_configured': bool(store.setting('x_cookies')),
+                'connection_password_configured': bool(store.setting('connection_password')),
                 'legacy_attached': bool(store.legacy),
                 'default_schedule': store.setting('default_schedule', 'monthly'),
                 'engine_version': gallery_dl.version.__version__, 'data_dir': str(store.root)}
@@ -370,14 +411,15 @@ def create_app(data_dir=None, run_worker=True, runner=None):
     @app.get('/')
     def index():
         if (STATIC / 'index.html').exists():
-            return FileResponse(STATIC / 'index.html')
+            html = re.sub(r'src="/static/app\.js(?:\?[^\"]*)?"', 'src="/static/app.js?v=1.4.0"', (STATIC / 'index.html').read_text(encoding='utf-8'))
+            return HTMLResponse(html, headers={'Cache-Control': 'no-cache'})
         return {'message': 'X Archive API is running'}
 
     @app.get('/static/{filename}')
     def static_file(filename: str):
         if filename not in ('app.js', 'style.css', 'viewer.js', 'viewer.css', 'share.js', 'share.css'):
             raise HTTPException(404, '文件不存在')
-        return FileResponse(STATIC / filename)
+        return FileResponse(STATIC / filename, headers={'Cache-Control': 'no-cache'})
 
     @app.get('/integrations/xarchive.user.js')
     def userscript():
