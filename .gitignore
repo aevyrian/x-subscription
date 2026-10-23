@@ -10,3 +10,5 @@ cookies*
 *.log
 .pytest_cache/
 .work/
+*.bak
+AGENTS.md
