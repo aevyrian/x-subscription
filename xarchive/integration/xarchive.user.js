@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         拾存 · X 下载与归档
 // @namespace    xarchive.personal
-// @version      1.4.0
+// @version      1.4.1
 // @description  下载帖子、推送博主、订阅更新，并打开自己的归档。
 // @match        https://x.com/*
 // @match        https://www.x.com/*
@@ -13,8 +13,6 @@
 // @grant        GM_xmlhttpRequest
 // @grant        GM_openInTab
 // @connect      *
-// @downloadURL  http://10.0.0.10:8787/integrations/xarchive.user.js
-// @updateURL    http://10.0.0.10:8787/integrations/xarchive.user.js
 // @run-at       document-idle
 // ==/UserScript==
 
@@ -43,7 +41,7 @@
         <label>什么时候更新 <select id="schedule" aria-label="更新频率"><option value="monthly">每月一次</option><option value="weekly">每周一次</option><option value="daily">每天一次</option><option value="once">仅下载这一次</option></select></label>
       </div>
       <form id="settings-view" hidden>
-        <label>归档网站地址<input id="server" type="url" placeholder="http://10.0.0.10:8787" required></label>
+        <label>归档网站地址<input id="server" type="url" placeholder="https://your-archive.example" required></label>
         <label>连接密码<input id="credential" type="password" autocomplete="off" placeholder="填写你在网站设置的连接密码；留空验证已保存的连接"></label>
         <small>所有浏览器使用同一个连接密码；X Cookie 在网站设置中填写。</small>
         <button id="save" class="primary" type="submit">验证并保存</button>
@@ -53,7 +51,7 @@
     </section>`;
   document.body.appendChild(host);
   const $ = id => root.getElementById(id);
-  let base = String(GM_getValue('server','http://10.0.0.10:8787')), token = String(GM_getValue('token',''));
+  let base = String(GM_getValue('server','')), token = String(GM_getValue('token',''));
   let hovered = null, lastURL = location.href, timer = null, pollingGeneration = 0, busy = false;
   let connectionState = base && token ? 'checking' : 'unconfigured', connectionGeneration = 0;
   $('schedule').value = GM_getValue('schedule','monthly');
@@ -121,7 +119,7 @@
     $('save').disabled = true;
     try {
       const url = new URL($('server').value.trim());
-      if (!['http:','https:'].includes(url.protocol) || url.username || url.password || url.pathname !== '/' || url.search || url.hash) throw Error('请填写网站根地址，例如 http://10.0.0.10:8787');
+      if (!['http:','https:'].includes(url.protocol) || url.username || url.password || url.pathname !== '/' || url.search || url.hash) throw Error('请填写归档网站的根地址。');
       const value = $('credential').value.trim();
       if ((!value && (!token || url.origin !== base)) || value.length > 256) throw Error('请填写你在此网站设置的连接密码。');
       $('status').textContent = '正在验证连接密码…';

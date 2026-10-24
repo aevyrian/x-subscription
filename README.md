@@ -4,7 +4,7 @@
 
 拾存是一个自托管的 X / Twitter 归档工具：从 X 页面或网站添加帖子与博主，由 gallery-dl 保存文字、图片和视频，再在私人网站里浏览、播放、收藏和整理。后端、网站和 ScriptCat 脚本共用同一套数据；一个 Docker 镜像即可运行。
 
-[正式版 v1.0.0](https://github.com/aevyrian/x-subscription/releases/tag/v1.0.0) · [更新说明](CHANGELOG.md) · [NAS 部署模板](compose.nas.yaml)
+[正式版 v1.0.1](https://github.com/aevyrian/x-subscription/releases/tag/v1.0.1) · [更新说明](CHANGELOG.md) · [NAS 部署模板](compose.nas.yaml)
 
 ## 能做什么
 
@@ -37,7 +37,7 @@ gallery-dl 负责解析与下载；拾存负责队列、计划、归档索引和
 需要已有 Docker Engine 与 Compose。下载正式版源码，或克隆指定版本：
 
 ```sh
-git clone --branch v1.0.0 --depth 1 https://github.com/aevyrian/x-subscription.git
+git clone --branch v1.0.1 --depth 1 https://github.com/aevyrian/x-subscription.git
 cd x-subscription
 docker compose up -d --build
 ```
@@ -88,7 +88,7 @@ Cookie 仅在服务器使用，不放进脚本，也不会由设置接口回显�
 2. 点击页面里的脚本安装入口，或访问 `http://你的归档地址:8787/integrations/xarchive.user.js`，在脚本猫中确认安装。
 3. 刷新 X 页面，打开拾存浮窗的「连接设置」，填写归档网站根地址和相同的连接密码，点击「验证并保存」。显示「已连接」后即可下载或添加订阅。
 
-当前脚本为 **1.4.0**。安装包保留了自用版的局域网默认地址；换服务器时要在浮窗修改站点地址，同时将脚本头部 `@downloadURL`、`@updateURL` 改为自己的安装地址。不要直接使用 GitHub 的脚本更新地址覆盖私有连接配置。
+当前脚本为 **1.4.1**。首次安装后，在浮窗连接设置中填写自己的归档网站地址和连接密码。脚本不预设任何站点地址，也不含自动更新链接；更新时从归档网站「连接与扩展」重新安装当前版本。
 
 连接会在启动和保存时向服务器实际验证，错误密码不会保存。改连接密码后，各浏览器需要重新填写；旧版独立连接仍兼容，可在旧版连接管理里撤销。脚本连接只允许验证、提交和跟踪下载任务，不能读取设置或私人媒体库。新装脚本没有反应时，先确认脚本猫已允许它在 X 上运行，再刷新页面。
 
