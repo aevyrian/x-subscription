@@ -93,7 +93,8 @@ class Engine:
             with os.fdopen(fd, 'w', encoding='utf-8') as stream:
                 os.chmod(filename, 0o600)
                 json.dump(settings, stream)
-            command = [sys.executable, '-m', 'gallery_dl', '--config-ignore', '-c', filename,
+            # Flush progress markers through the pipe while downloads are still running.
+            command = [sys.executable, '-u', '-m', 'gallery_dl', '--config-ignore', '-c', filename,
                        '--no-input', '--no-colors', '--windows-filenames',
                        '--Print', 'after:XARCHIVE_SAVED ', '--Print', 'post:XARCHIVE_POST ']
             if task['limit_count']:
@@ -123,10 +124,10 @@ class Engine:
                 if deadline and time.monotonic() >= deadline:
                     timed_out = True
                     break
-                if count[0] != reported:
+                if (count[0], scanned[0]) != reported:
                     progress(count[0])
                     self.store.execute('UPDATE tasks SET scanned_posts=? WHERE id=?', (scanned[0],task['id']))
-                    reported = count[0]
+                    reported = (count[0], scanned[0])
                 if time.monotonic() - last_index >= 5:
                     index_saved()
                     last_index = time.monotonic()
