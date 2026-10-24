@@ -12,6 +12,8 @@ const labels={archive:'首页',favorites:'书签',bloggers:'博主',subscription
 const cadence={monthly:'每月一次',weekly:'每周一次',daily:'每天一次',once:'仅下载这一次'};
 const statuses={queued:'排队中',running:'正在下载',retry:'等待重试',succeeded:'已完成',failed:'失败',cancelled:'已取消'};
 let state={},settings={},posts=new Map(),rows=new Map(),editSave,setupRequired=false,toastTimer,renderSequence=0,total=0;
+let taskLayout='a',taskItems=[],taskFilter='all',taskQuery='',selectedTask='',taskLoadError='';
+try{if(localStorage.getItem('shicun.downloadLayout')==='b')taskLayout='b';}catch{}
 const date=v=>v?new Date(typeof v==='number'?v*1000:v.replace(' ','T')).toLocaleString('zh-CN',{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'}):'—';
 const scheduleOptions=(value='monthly')=>Object.entries(cadence).map(([k,v])=>`<option value="${k}" ${value===k?'selected':''}>${v}</option>`).join('');
 function toast(message){$('toast').textContent=message;$('toast').hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('toast').hidden=true,4500);}
@@ -39,6 +41,8 @@ function filters(){return {q:$('search').value.trim(),kind:state.kind,user:state
 async function route(){
   state=readRoute();const sequence=++renderSequence,archive=['archive','favorites'].includes(state.view);
   $('shell').classList.toggle('archive-view',archive);$('content').classList.toggle('archive-feed',archive);$('shell').classList.toggle('settings-view',state.view==='settings');$('page-title').textContent=labels[state.view];
+  $('shell').classList.toggle('tasks-view',state.view==='tasks');$('shell').classList.toggle('tasks-layout-b',state.view==='tasks'&&taskLayout==='b');$('task-controls').hidden=state.view!=='tasks';
+  if(state.view!=='tasks')$('task-dialog').close();
   document.querySelectorAll('[data-nav]').forEach(b=>b.classList.toggle('active',b.dataset.nav===state.view));
   $('archive-filters').hidden=!archive;$('pagination').hidden=true;$('filter-context').hidden=true;
   $('feed-order').value=state.order;$('shuffle-feed').hidden=state.order!=='random';
@@ -46,7 +50,7 @@ async function route(){
   const clear=state.user||state.post||state.tag||state.q||state.kind;$('clear-filters').hidden=!clear;
   const context=[state.user&&'@'+state.user,state.post&&'单条帖子',state.tag&&'#'+state.tag,state.q&&'搜索：'+state.q].filter(Boolean).join(' · ');$('filter-context').hidden=!archive||!context;$('filter-context').textContent=context;
   let html;
-  if(archive)html=await renderArchive();else if(state.view==='tasks')html=await renderTasks();else if(state.view==='bloggers')html=await renderBloggers();else if(state.view==='subscriptions')html=await renderSubscriptions();else html=await renderSettings();
+  if(archive)html=await renderArchive();else if(state.view==='tasks')html=await renderTasks(sequence);else if(state.view==='bloggers')html=await renderBloggers();else if(state.view==='subscriptions')html=await renderSubscriptions();else html=await renderSettings();
   if(sequence!==renderSequence)return;
   $('content').innerHTML=html;
   if(archive)pagination(total,30);if(state.view==='tasks')pagination(total,50);if(state.view==='settings')bindSettings();
@@ -59,13 +63,40 @@ function postCard(p){
   return `<article class="post-card"><div class="post-author"><a class="post-avatar" href="${esc(p.url)}" target="_blank" rel="noopener noreferrer" aria-label="在 X 打开这条帖子">${avatar(p.user,p.display_name)}</a><div class="post-identity"><button class="author-name" data-action="user" data-user="${esc(p.user)}">${esc(p.display_name||p.user)}</button><span class="author-meta">@${esc(p.user)} · ${esc(date(p.posted_at||p.added))}</span></div><button class="post-menu icon-button" data-action="share" data-id="${p.id}" aria-label="分享帖子">${icon('more')}</button></div><p class="post-text">${esc(p.content)}</p>${count?`<div class="media-grid count-${count}">${media.map((m,i)=>m.kind==='video'?`<div class="media-tile">${mediaHTML(m)}<button class="expand-video" data-action="detail" data-id="${p.id}" data-index="${i}" aria-label="全屏查看视频">${icon('external')}</button></div>`:`<button class="media-tile" data-action="detail" data-id="${p.id}" data-index="${i}" aria-label="查看图片 ${i+1}">${mediaHTML(m)}${i===3&&p.media.length>4?`<span class="media-overflow">＋${p.media.length-4}</span>`:''}</button>`).join('')}</div>`:''}${tagsHTML(p)}${p.note?`<p class="post-note">${esc(p.note)}</p>`:''}<div class="post-footer"><button data-action="edit-post" data-id="${p.id}" aria-label="编辑标签和备注">${icon('comment')}<span>备注</span></button><button class="${p.favorite?'selected':''}" data-action="favorite" data-id="${p.id}" aria-label="${p.favorite?'取消收藏':'收藏'}" aria-pressed="${!!p.favorite}">${icon('bookmark')}<span>${p.favorite?'已收藏':'收藏'}</span></button><button data-action="detail" data-id="${p.id}" ${!p.media.length?'disabled':''}>${icon('image')}<span>${p.media.length} 份媒体</span></button><a href="${esc(p.url)}" target="_blank" rel="noopener noreferrer" aria-label="打开原帖">${icon('external')}</a></div></article>`;
 }
 async function renderArchive(){const p=new URLSearchParams({...state,favorite:state.view==='favorites',limit:30,seed:feedSeed,snapshot:feedSnapshot});p.delete('view');p.delete('section');const data=await api('/posts?'+p);feedSnapshot=data.snapshot;posts=new Map(data.items.map(p=>[p.id,p]));total=data.total;if(!data.items.length)return empty(state.view==='favorites'?'你的书签，从这里开始':'这里还没有帖子',state.q||state.user||state.tag||state.post?'没有找到符合条件的内容，试试清除筛选。':'添加一位博主，或保存一条喜欢的帖子。',true);return data.items.map(postCard).join('');}
-async function renderTasks(){
-  const data=await api('/tasks?limit=51&offset='+state.offset);total=state.offset+data.items.length;rows=new Map(data.items.map(r=>[r.id,r]));
-  if(!data.items.length)return empty('把喜欢的内容留下来','添加博主后，这里会显示下载进度。',true);
-  return `<p class="section-note">默认保存全部可读取的内容，已保存的文件自动跳过。长任务会持续更新归档。</p>${data.items.slice(0,50).map(r=>{
-    const result=r.status==='running'?(r.scanned_posts?`已读取 ${r.scanned_posts} 篇帖子，保存 ${r.progress} 份媒体。`:'正在连接 X，读取帖子…'):r.status==='succeeded'?(r.new_posts||r.new_media?`本次新增 ${r.new_posts} 篇帖子、${r.new_media} 份媒体。`:'检查完成，没有新增内容。'):r.status==='queued'?'等待前面的任务完成。':r.status==='retry'?'将于 '+date(r.next_run)+' 再试一次。':r.status==='cancelled'?'任务已取消，已保存的内容会保留。':'本次下载未完成，可以重试。';
-    return `<article class="task-card"><span class="avatar task-icon">${icon('download')}</span><div class="task-info"><div class="task-header"><strong>@${esc(r.user)}</strong><span class="badge ${r.status}">${statuses[r.status]}</span></div><div class="task-meta">${r.post_id?'单条帖子':'全部帖子'} · ${date(r.created)}${r.attempts>1?' · 第 '+r.attempts+' 次尝试':''}</div><p class="task-result">${result}</p>${r.error?`<p class="error">${esc(r.error)}</p>`:''}<div class="task-meta">此博主已有 ${r.archive_posts} 篇归档</div><div class="actions"><button data-action="user" data-user="${esc(r.user)}">查看归档</button>${['queued','running','retry'].includes(r.status)?`<button class="quiet" data-action="cancel" data-id="${r.id}">取消</button>`:['failed','cancelled'].includes(r.status)?`<button class="quiet" data-action="retry" data-id="${r.id}">重试</button>`:`<button class="quiet" data-action="download-user" data-user="${esc(r.user)}">再次检查</button>`}</div></div></article>`;
-  }).join('')}`;
+const taskActive=r=>['queued','running','retry'].includes(r.status);
+function filteredTasks(){const query=taskQuery.trim().toLowerCase();return taskItems.filter(r=>(taskFilter==='all'||taskFilter==='active'&&taskActive(r)||taskFilter==='attention'&&['failed','retry'].includes(r.status)||taskFilter==='done'&&r.status==='succeeded')&&`${r.user} ${r.post_id||''} ${r.id}`.toLowerCase().includes(query));}
+function selectedTaskId(items,id){return items.some(r=>r.id===id)?id:items[0]?.id||'';}
+function taskResult(r){return r.status==='running'?(r.scanned_posts?`已读取 ${r.scanned_posts} 篇帖子，保存 ${r.progress} 份媒体。`:'正在连接 X，读取帖子…'):r.status==='succeeded'?(r.new_posts||r.new_media?`本次新增 ${r.new_posts} 篇帖子、${r.new_media} 份媒体。`:'检查完成，没有新增内容。'):r.status==='queued'?'等待前面的任务完成。':r.status==='retry'?'将于 '+date(r.next_run)+' 再试一次。':r.status==='cancelled'?'任务已取消，已保存的内容会保留。':'本次下载未完成，可以重试。';}
+function taskBadge(r){return `<span class="badge ${esc(r.status)}">${esc(statuses[r.status]||r.status)}</span>`;}
+function taskActions(r){return `<button data-action="user" data-user="${esc(r.user)}">查看归档</button>${taskActive(r)?`<button class="quiet" data-action="cancel" data-id="${esc(r.id)}">取消</button>`:['failed','cancelled'].includes(r.status)?`<button class="task-retry" data-action="retry" data-id="${esc(r.id)}">${icon('refresh')}重试</button>`:`<button class="quiet" data-action="download-user" data-user="${esc(r.user)}">再次检查</button>`}`;}
+function taskDetails(r){return `<div class="task-detail-identity">${avatar(r.user)}<div><h3>@${esc(r.user)}</h3><span class="muted small">${r.post_id?'单条帖子':'博主 · 全部可读取的帖子'}</span></div></div><div class="task-detail-result">${taskBadge(r)}<p>${esc(taskResult(r))}</p>${r.error?`<p class="error">${esc(r.error)}</p>`:''}</div><dl class="task-detail-fields"><dt>添加时间</dt><dd>${date(r.created)}</dd><dt>开始时间</dt><dd>${r.started?date(r.started):'尚未开始'}</dd><dt>尝试次数</dt><dd>${r.attempts} 次</dd>${r.status==='retry'?`<dt>下次重试</dt><dd>${date(r.next_run)}</dd>`:''}${r.post_id?`<dt>帖子 ID</dt><dd>${esc(r.post_id)}</dd>`:''}<dt>已有归档</dt><dd>${r.archive_posts} 篇帖子</dd><dt>任务编号</dt><dd class="task-id">${esc(r.id)}</dd></dl><div class="actions">${taskActions(r)}</div><p class="task-detail-note">已保存的文件会自动跳过；取消本次任务不会移除更新计划。</p>`;}
+function taskCard(r){return `<article class="task-card ${esc(r.status)}"><span class="avatar task-icon">${icon('download')}</span><div class="task-info"><div class="task-header"><strong>@${esc(r.user)}</strong>${taskBadge(r)}</div><div class="task-meta">${r.post_id?'单条帖子':'全部帖子'} · ${date(r.created)}${r.attempts>1?' · 第 '+r.attempts+' 次尝试':''}</div><p class="task-result">${esc(taskResult(r))}</p>${r.error?`<p class="error">${esc(r.error)}</p>`:''}<div class="task-card-bottom"><span class="task-meta">已有 ${r.archive_posts} 篇归档</span><div class="actions"><button class="text-button" data-action="task-select" data-id="${esc(r.id)}">查看详情</button>${taskActions(r)}</div></div></div></article>`;}
+function taskQueueRow(r){return `<button class="task-queue-row ${selectedTask===r.id?'selected':''}" data-action="task-select" data-id="${esc(r.id)}" aria-pressed="${selectedTask===r.id}"><span class="task-queue-person">${avatar(r.user)}<span><strong>@${esc(r.user)}</strong><small>${r.post_id?'单条帖子':'全部帖子'}</small></span></span>${taskBadge(r)}<span class="task-queue-result ${r.status==='failed'?'error':''}">${esc(r.error||taskResult(r))}</span><time>${date(r.created)}</time>${icon('chevron')}</button>`;}
+function currentTaskPanel(){const r=taskItems.find(r=>r.status==='running');if(!r)return `<aside class="task-current-panel"><h2>本页正在保存</h2><p class="muted small">本页没有正在下载的任务。</p><p class="task-detail-note">单条帖子保存原文和媒体；博主任务保存全部可读取的内容。</p></aside>`;return `<aside class="task-current-panel"><h2>本页正在保存</h2><div class="task-detail-identity">${avatar(r.user)}<div><h3>@${esc(r.user)}</h3><span class="muted small">全部可读取的内容</span></div></div><div class="task-progress-counts"><div><strong>${r.scanned_posts||0}</strong><span>已读取帖子</span></div><div><strong>${r.progress||0}</strong><span>已保存媒体</span></div></div><p class="task-detail-note">长任务会持续更新归档，已保存的文件自动跳过。</p><button class="text-button" data-action="user" data-user="${esc(r.user)}">查看此博主归档</button></aside>`;}
+function updateTaskControls(){
+  const items=filteredTasks();selectedTask=selectedTaskId(items,selectedTask);$('shell').classList.toggle('tasks-layout-b',state.view==='tasks'&&taskLayout==='b');$('page-title').textContent=taskLayout==='b'?'下载工作台':'下载任务';
+  document.querySelectorAll('[data-action="task-layout"]').forEach(b=>{b.classList.toggle('active',b.dataset.layout===taskLayout);b.setAttribute('aria-pressed',String(b.dataset.layout===taskLayout));});
+  const counts={all:taskItems.length,active:taskItems.filter(taskActive).length,attention:taskItems.filter(r=>['failed','retry'].includes(r.status)).length,done:taskItems.filter(r=>r.status==='succeeded').length},labels={all:'全部',active:'进行中',attention:'需关注',done:'已完成'};
+  document.querySelectorAll('[data-action="task-filter"]').forEach(b=>{b.classList.toggle('active',b.dataset.filter===taskFilter);b.setAttribute('aria-pressed',String(b.dataset.filter===taskFilter));b.innerHTML=`${labels[b.dataset.filter]} <span>${counts[b.dataset.filter]}</span>`;});
+  $('task-summary').innerHTML=Object.entries(counts).map(([key,count])=>`<div><strong>${taskLoadError?'—':count}</strong><span>本页${labels[key]}</span></div>`).join('');
+  if($('task-search').value!==taskQuery)$('task-search').value=taskQuery;
+  $('task-filter-summary').textContent=taskLoadError?'任务读取失败，请重新加载。':`本页显示 ${items.length} / ${taskItems.length} 项 · 按添加时间排列${taskFilter!=='all'||taskQuery?' · 筛选仅作用于当前页':''}`;
+}
+function taskPage(){
+  if(taskLoadError)return `<div class="task-message" role="alert"><h2>暂时无法读取任务</h2><p class="error">${esc(taskLoadError)}</p><button data-action="task-refresh">重新加载</button></div>`;
+  if(!taskItems.length)return empty('把喜欢的内容留下来','添加一条帖子或博主，这里会显示下载进度。',true);
+  const items=filteredTasks(),selected=items.find(r=>r.id===selectedTask);
+  const blank=`<div class="task-message"><h2>本页没有匹配任务</h2><p class="muted">换一个名称，或清除筛选后查看其他分页。</p><button data-action="task-clear">清除筛选</button></div>`;
+  if(taskLayout==='a')return `<div class="task-layout-content"><section>${items.length?items.map(taskCard).join(''):blank}</section>${currentTaskPanel()}</div>`;
+  const running=taskItems.find(r=>r.status==='running');
+  return `${running?`<section class="task-now"><div>${icon('download')}<div><strong>正在保存 @${esc(running.user)}</strong><p>${esc(taskResult(running))}</p></div></div><button data-action="task-select" data-id="${esc(running.id)}">查看任务</button></section>`:''}<div class="task-layout-content"><section class="task-queue"><div class="task-queue-heading"><span>任务 / 对象</span><span>状态</span><span class="task-result-column">进度或结果</span><span class="task-time-column">添加时间</span><span></span></div>${items.length?items.map(taskQueueRow).join(''):blank}</section><aside class="task-inspector"><h2>任务详情</h2>${selected?taskDetails(selected):'<p class="muted small">选择一个任务，查看进度、结果与操作。</p>'}</aside></div>`;
+}
+function renderTaskContent(){if(state.view!=='tasks')return;updateTaskControls();$('content').innerHTML=taskPage();}
+async function renderTasks(sequence){
+  const offset=state.offset;if(!taskItems.length)$('content').innerHTML='<p class="section-note" role="status">正在读取下载任务…</p>';
+  try{const data=await api('/tasks?limit=51&offset='+offset);if(sequence!==renderSequence)return '';taskItems=data.items.slice(0,50);taskLoadError='';total=offset+data.items.length;rows=new Map(taskItems.map(r=>[r.id,r]));}
+  catch(error){if(sequence!==renderSequence)return '';taskItems=[];selectedTask='';taskLoadError=error.message||'请求未成功';total=offset;}
+  updateTaskControls();return taskPage();
 }
 async function renderBloggers(){
   const data=await api('/bloggers'+(state.featured?'?featured=true':''));rows=new Map(data.items.map(b=>[b.user,b]));
@@ -114,6 +145,11 @@ function showAdd(){$('intake-schedule').value=settings.default_schedule||'monthl
 function updateIntake(){const post=/\/status\/\d+/.test($('intake-url').value);$('intake-schedule-label').hidden=post;$('intake-hint').textContent=post?'保存这条帖子的原文和全部媒体。':'首次下载全部可读取的内容，之后按计划更新。已经保存的文件会自动跳过。';}
 async function action(button){
   const{action:a,id,user,tag}=button.dataset;
+  if(a==='task-layout'){if(!['a','b'].includes(button.dataset.layout))return;taskLayout=button.dataset.layout;try{localStorage.setItem('shicun.downloadLayout',taskLayout);}catch{toast('已切换布局；本浏览器暂时无法保存偏好。');}renderTaskContent();return;}
+  if(a==='task-filter'){if(!['all','active','attention','done'].includes(button.dataset.filter))return;taskFilter=button.dataset.filter;renderTaskContent();return;}
+  if(a==='task-clear'){taskFilter='all';taskQuery='';renderTaskContent();return;}
+  if(a==='task-refresh')return route();
+  if(a==='task-select'){const task=taskItems.find(r=>r.id===id);if(!task)return;if(!filteredTasks().some(r=>r.id===id)){taskFilter='all';taskQuery='';}selectedTask=id;renderTaskContent();if(taskLayout==='a'||matchMedia('(max-width:900px)').matches){$('task-dialog-content').innerHTML=taskDetails(task);$('task-dialog').showModal();}return;}
   if(a==='add')return showAdd();
   if(a==='share')return showShare(id);
   if(a==='share-original')return copyLink(posts.get(id).url);
@@ -122,12 +158,12 @@ async function action(button){
   if(a==='pick-featured')return navigate('bloggers',{featured:1});
   if(a==='all-bloggers')return navigate('bloggers');
   if(a==='feature-blogger'){const b=rows.get(user);await api('/bloggers/'+user,'PATCH',{featured:!b.featured});await route();await overview();return;}
-  if(a==='user'){closeMedia();return navigate('archive',{user});}
+  if(a==='user'){closeMedia();$('task-dialog').close();return navigate('archive',{user});}
   if(a==='tag'){closeMedia();return navigate('archive',{tag});}
   if(a==='detail')return showDetail(id,Number(button.dataset.index)||0);
   if(a==='favorite'){const p=posts.get(id);await api('/posts/'+id,'PATCH',{favorite:!p.favorite});await route();return;}
-  if(a==='cancel'||a==='retry'){await api('/tasks/'+id+'/'+a,'POST');await route();await overview();return;}
-  if(a==='download-user'){await api('/tasks','POST',{url:'@'+user,mode:'download'});toast('已加入下载队列');await overview();if(state.view==='tasks')await route();return;}
+  if(a==='cancel'||a==='retry'){if(a==='cancel'&&!confirm('取消本次下载？已经保存的内容和更新计划会保留。'))return;await api('/tasks/'+id+'/'+a,'POST');$('task-dialog').close();await route();await overview();return;}
+  if(a==='download-user'){await api('/tasks','POST',{url:'@'+user,mode:'download'});$('task-dialog').close();toast('已加入下载队列');await overview();if(state.view==='tasks')await route();return;}
   if(a==='plan-user'){const b=rows.get(user);showEdit('@'+user+' 的计划',`<label>什么时候更新<select id="edit-schedule">${scheduleOptions(b.schedule||settings.default_schedule)}</select></label><p class="muted small">下载全部内容，已有文件自动跳过。</p>`,()=>b.schedule?api('/subscriptions/'+user,'PATCH',{schedule:$('edit-schedule').value}):api('/tasks','POST',{url:'@'+user,schedule:$('edit-schedule').value}));return;}
   if(a==='delete-sub'){if(confirm('移除此计划？已保存的内容会保留。')){await api('/subscriptions/'+user,'DELETE');await route();}return;}
   if(a==='revoke-client'){if(confirm('撤销此连接凭据？')){await api('/clients/'+id,'DELETE');await route();}return;}
@@ -139,6 +175,7 @@ document.addEventListener('click',async event=>{
   if(nav)return navigate(nav.dataset.nav);if(setting)return navigate('settings',{section:setting.dataset.settings});if(kind)return navigate(state.view,{...filters(),kind:kind.dataset.kind});if(close){$(close.dataset.close).close();return;}if(!button)return;
   button.disabled=true;try{await action(button);}catch(error){handleError(error);}finally{button.disabled=false;}
 });
+document.addEventListener('input',event=>{if(event.target.id==='task-search'){taskQuery=event.target.value;renderTaskContent();}});
 document.addEventListener('change',async event=>{if(['plan-featured','plan-order'].includes(event.target.id))return navigate('subscriptions',{featured:$('plan-featured').checked?1:0,plan_order:$('plan-order').value});if(!event.target.matches('[data-plan]'))return;const select=event.target;select.disabled=true;try{await api('/subscriptions/'+select.dataset.plan,'PATCH',{schedule:select.value});toast('计划已保存');await route();}catch(error){handleError(error);}finally{select.disabled=false;}});
 $('auth-form').onsubmit=async event=>{event.preventDefault();$('auth-submit').disabled=true;$('auth-error').textContent='';try{await api('/auth/'+(setupRequired?'setup':'login'),'POST',{password:$('password').value});await enter();}catch(error){$('auth-error').textContent=error.message;}finally{$('auth-submit').disabled=false;}};
 $('intake-form').onsubmit=async event=>{event.preventDefault();const b=event.submitter;b.disabled=true;try{const data=await api('/tasks','POST',{url:$('intake-url').value,mode:/\/status\/\d+/.test($('intake-url').value)?'download':'subscribe',schedule:$('intake-schedule').value});$('add-dialog').close();toast(data.duplicate?'已有任务，未重复添加':'已开始保存');navigate('tasks');await overview();}catch(error){handleError(error);}finally{b.disabled=false;}};
@@ -152,8 +189,8 @@ $('shuffle-feed').onclick=shuffleFeed;
 $('feed-order').onchange=()=>{feedSnapshot=0;navigate(state.view,{...filters(),order:$('feed-order').value});overview().catch(handleError);};
 $('refresh').onclick=()=>{if(['archive','favorites'].includes(state.view))shuffleFeed();else route().catch(handleError);overview().catch(handleError);};
 $('logout').onclick=async()=>{try{await api('/auth/logout','POST');showAuth(false);}catch(error){handleError(error);}};
-$('previous').onclick=()=>navigate(state.view,{...filters(),offset:Math.max(0,state.offset-(state.view==='tasks'?50:30))});
-$('next').onclick=()=>navigate(state.view,{...filters(),offset:state.offset+(state.view==='tasks'?50:30)});
+$('previous').onclick=()=>navigate(state.view,{...(state.view==='tasks'?{}:filters()),offset:Math.max(0,state.offset-(state.view==='tasks'?50:30))});
+$('next').onclick=()=>navigate(state.view,{...(state.view==='tasks'?{}:filters()),offset:state.offset+(state.view==='tasks'?50:30)});
 window.addEventListener('popstate',()=>route().catch(handleError));
 // A tall collection rail follows the scroll until either edge reaches the viewport.
 const sidebars=[...document.querySelectorAll('.right-sidebar')].map(element=>({element,top:null}));
