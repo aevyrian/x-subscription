@@ -1,12 +1,82 @@
 'use strict';
-const sharedRoot=document.getElementById('shared-post');
-const escapeShare=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-(async()=>{
-  try{
-    const response=await fetch(location.pathname.replace(/\/$/,'')+'/data');
-    const post=await response.json();if(!response.ok)throw Error(post.error||'分享不存在或已停止');
-    document.title=(post.display_name||post.user)+' 的帖子 · 拾存';
-    sharedRoot.innerHTML=`<div class="shared-author"><span class="shared-avatar">${escapeShare((post.display_name||post.user).slice(0,1))}</span><div><h1>${escapeShare(post.display_name||post.user)}</h1><p>@${escapeShare(post.user)} · ${escapeShare(post.posted_at)}</p></div><a href="${escapeShare(post.url)}" target="_blank" rel="noopener noreferrer">X 原帖 ↗</a></div><p class="shared-text">${escapeShare(post.content)}</p><div class="shared-media">${post.media.map((m,i)=>`<section>${m.kind==='video'?`<video src="${escapeShare(m.url)}" controls playsinline preload="metadata"></video>`:`<button class="shared-image" data-index="${i}" aria-label="查看图片 ${i+1}"><img src="${escapeShare(m.url)}" alt="图片 ${i+1}" loading="lazy"></button>`}<div class="shared-actions"><button data-index="${i}">放大查看</button><a href="${escapeShare(m.url)}?download=true" download>下载原文件</a></div></section>`).join('')}</div>`;
-    sharedRoot.addEventListener('click',event=>{const button=event.target.closest('[data-index]');if(button)openMedia(post.media,Number(button.dataset.index));});
-  }catch(error){sharedRoot.textContent=error.message||'暂时无法打开分享。';}
-})();
+
+const sharedPost = document.getElementById('shared-post');
+const shareStatus = document.getElementById('share-status');
+
+function renderSharedAttachment(item, index, total) {
+  const element = document.getElementById('shared-attachment').content.cloneNode(true);
+  const preview = element.querySelector('.shared-preview');
+  const kind = item.kind === 'video' ? '视频' : '图片';
+  const label = total > 1 ? kind + ' ' + (index + 1) + ' / ' + total : kind;
+
+  if (item.kind === 'video') {
+    const video = document.createElement('video');
+    video.controls = true;
+    video.playsInline = true;
+    video.preload = index === 0 ? 'metadata' : 'none';
+    video.setAttribute('aria-label', label);
+    video.src = item.url;
+    preview.append(video);
+  } else {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'shared-image';
+    button.dataset.index = index;
+    button.setAttribute('aria-label', '放大' + label);
+    const image = document.createElement('img');
+    image.alt = label;
+    image.loading = index === 0 ? 'eager' : 'lazy';
+    image.decoding = 'async';
+    image.src = item.url;
+    button.append(image);
+    preview.append(button);
+  }
+
+  element.querySelector('.shared-position').textContent = label;
+  element.querySelector('.shared-expand').dataset.index = index;
+  const download = element.querySelector('.shared-download');
+  download.href = item.url + '?download=true';
+  download.setAttribute('aria-label', '下载' + label + '原文件');
+  return element;
+}
+
+async function loadSharedPost() {
+  try {
+    const response = await fetch(location.pathname.replace(/\/$/, '') + '/data');
+    if (!response.ok) throw Error(response.status === 404 ? '这个分享已停止或不存在。' : '暂时无法读取帖子，请刷新重试。');
+    const post = await response.json();
+    const name = post.display_name || post.user;
+    document.title = name + ' 的帖子 · 拾存';
+    document.getElementById('shared-name').textContent = name;
+    document.querySelector('.shared-avatar').textContent = Array.from(name)[0] || '';
+    document.getElementById('shared-handle').textContent = '@' + post.user;
+    if (post.posted_at) {
+      const date = document.getElementById('shared-date');
+      date.textContent = post.posted_at.replace('T', ' ');
+      date.hidden = false;
+    }
+    const source = document.querySelector('.shared-source');
+    if (/^\d{1,25}$/.test(post.id)) {
+      source.href = 'https://x.com/' + encodeURIComponent(post.user) + '/status/' + post.id;
+    } else {
+      source.hidden = true;
+    }
+    if (post.content) {
+      const content = document.getElementById('shared-text');
+      content.textContent = post.content;
+      content.hidden = false;
+    }
+    const media = document.getElementById('shared-media');
+    media.replaceChildren(...post.media.map((item, index) => renderSharedAttachment(item, index, post.media.length)));
+    media.addEventListener('click', event => {
+      const button = event.target.closest('button[data-index]');
+      if (button) openMedia(post.media, Number(button.dataset.index));
+    });
+    shareStatus.hidden = true;
+    sharedPost.hidden = false;
+  } catch (error) {
+    shareStatus.textContent = error instanceof TypeError ? '暂时无法连接，请刷新重试。' : error.message;
+  }
+}
+
+loadSharedPost();

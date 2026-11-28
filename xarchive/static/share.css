@@ -1,7 +1,67 @@
-:root{color-scheme:light dark;font:17px/1.7 -apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif;--ink:#1d1d1f;--muted:#626267;--canvas:#f5f5f7;--surface:#fff;--line:#dedee3;--blue:#0066cc;--media:#f0f0f2;color:var(--ink);background:var(--canvas)}
-@media(prefers-color-scheme:dark){:root{--ink:#f5f5f7;--muted:#aaaab2;--canvas:#0c0c0e;--surface:#1c1c1f;--line:#38383f;--blue:#6cb4ff;--media:#141416}}
-*{box-sizing:border-box}body{margin:0}button,a{-webkit-tap-highlight-color:transparent}a{color:var(--blue);text-decoration:none}a:hover{text-decoration:underline}button{font:inherit;cursor:pointer}button:focus-visible,a:focus-visible{outline:3px solid var(--blue);outline-offset:4px}
-.share-brand{max-width:64rem;margin:auto;padding:2rem;font-size:1.25rem;display:flex;align-items:center;gap:1rem}.share-brand b{letter-spacing:.12em}.share-brand span{font-size:.8125rem;color:var(--muted);border-left:1px solid var(--line);padding-left:1rem}
-main{max-width:60rem;margin:0 auto;background:var(--surface);padding:2rem;border:1px solid var(--line);border-radius:1.5rem}.shared-author{display:flex;align-items:center;gap:.85rem}.shared-author>div{min-width:0}.shared-avatar{width:3rem;height:3rem;flex-shrink:0;display:grid;place-items:center;border-radius:50%;background:var(--media);color:var(--muted);font-weight:650}.shared-author h1{font-size:1.2rem;margin:0;overflow-wrap:anywhere}.shared-author p{font-size:.8125rem;color:var(--muted);margin:0;overflow-wrap:anywhere}.shared-author>a{margin-left:auto;white-space:nowrap;font-size:.875rem}.shared-text{white-space:pre-wrap;overflow-wrap:anywhere;margin:1.75rem 0}.shared-media{display:grid;gap:1.5rem}.shared-media section{min-width:0}.shared-image{display:block;width:100%;padding:0;border:0;background:var(--media);border-radius:1rem;overflow:hidden}.shared-image img,.shared-media video{display:block;max-width:100%;width:auto;height:auto;max-height:76dvh;object-fit:contain;margin:auto;border-radius:1rem}.shared-actions{display:flex;justify-content:center;gap:1.25rem;padding:.75rem;font-size:.875rem}.shared-actions button{border:0;background:transparent;color:var(--blue);padding:0;font-size:.875rem}footer{font-size:.75rem;color:var(--muted);text-align:center;padding:1.75rem}
-@media(min-width:2400px){:root{font-size:24px}main{max-width:72rem}.share-brand{max-width:76rem}}
-@media(max-width:600px){:root{font-size:15px}.share-brand{padding:1.5rem}main{padding:1.5rem 1rem;margin:0 .75rem;border-radius:1.2rem}.shared-author{gap:.65rem}.shared-author h1{font-size:1rem}.shared-author p{font-size:.7rem}.shared-author>a{font-size:.75rem}.shared-avatar{width:2.5rem;height:2.5rem}}
+:root {
+  color-scheme: light dark;
+  font: 16px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
+  --canvas: #f8f8f6;
+  --surface: #fff;
+  --ink: #202126;
+  --muted: #64656d;
+  --line: #dededb;
+  --media: #ebece9;
+  --accent: #5145a5;
+  color: var(--ink);
+  background: var(--canvas);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --canvas: #161719;
+    --surface: #1e1f22;
+    --ink: #f2f1ef;
+    --muted: #b2b1b8;
+    --line: #3a3b3e;
+    --media: #18191b;
+    --accent: #c1b6ff;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; }
+[hidden] { display: none !important; }
+button, a { font: inherit; -webkit-tap-highlight-color: transparent; }
+button { cursor: pointer; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.share-frame { width: min(calc(100% - 2rem), 45rem); margin-inline: auto; }
+.share-masthead { border-bottom: 1px solid var(--line); background: var(--surface); }
+.share-brand { display: flex; min-height: 3.75rem; gap: .6rem; align-items: center; }
+.share-brand strong { font-size: 1.18rem; font-weight: 700; letter-spacing: -.04em; }
+.share-section-name { margin-left: .3rem; padding-left: .85rem; border-left: 1px solid var(--line); font-size: .84rem; color: var(--muted); }
+#share-status, #shared-post { margin-block: clamp(1.25rem, 5vw, 3rem); }
+#share-status { padding: 1rem 0; color: var(--muted); }
+#shared-post { padding: clamp(1.1rem, 4vw, 2rem); background: var(--surface); border: 1px solid var(--line); border-radius: 1rem; }
+.shared-author { display: flex; align-items: center; gap: .75rem; }
+.shared-avatar { display: grid; place-items: center; flex: 0 0 2.75rem; height: 2.75rem; border-radius: 50%; background: var(--media); font-weight: 650; }
+.shared-identity { flex: 1; min-width: 0; }
+.shared-identity h1 { font-size: 1.12rem; line-height: 1.3; letter-spacing: -.025em; margin: 0 0 .1rem; overflow-wrap: anywhere; }
+.shared-meta { display: flex; flex-wrap: wrap; column-gap: .6rem; font-size: .78rem; color: var(--muted); overflow-wrap: anywhere; }
+.shared-source, .shared-expand, .shared-download { display: inline-flex; align-items: center; justify-content: center; gap: .35rem; color: var(--accent); text-decoration: none; }
+.shared-source { flex-shrink: 0; padding: .5rem .7rem; border: 1px solid var(--line); border-radius: .55rem; font-size: .84rem; }
+.shared-source:hover, .shared-expand:hover, .shared-download:hover { background: var(--media); }
+#shared-text { margin: 1.3rem 0 0; font-size: 1.02rem; line-height: 1.75; white-space: pre-wrap; overflow-wrap: anywhere; }
+#shared-media:not(:empty) { display: grid; gap: 1.15rem; margin-top: 1.2rem; }
+#shared-media figure { min-width: 0; margin: 0; }
+.shared-preview { overflow: hidden; border-radius: .7rem; background: var(--media); }
+.shared-image { width: 100%; display: grid; place-items: center; padding: 0; border: 0; background: transparent; cursor: zoom-in; }
+.shared-image:focus-visible { outline-offset: -3px; }
+.shared-image img, .shared-preview video { width: 100%; max-height: 75vh; max-height: 75dvh; display: block; object-fit: contain; }
+.shared-preview video { background: #171816; }
+#shared-media figcaption { display: flex; flex-wrap: wrap; align-items: center; padding-top: .25rem; gap: .15rem; font-size: .78rem; }
+.shared-position { color: var(--muted); margin-right: auto; }
+.shared-expand, .shared-download { min-height: 2.5rem; border: 0; padding: .25rem .55rem; border-radius: .4rem; background: transparent; }
+@media (max-width: 540px) {
+  :root { background: var(--surface); }
+  .share-frame { width: calc(100% - 2rem); }
+  #shared-post { padding: 0; border: 0; margin-block: 1.3rem; }
+  .shared-author { flex-wrap: wrap; gap: .55rem; }
+  .shared-meta { gap: 0 .4rem; }
+  .shared-avatar { flex-basis: 2.45rem; height: 2.45rem; }
+  .shared-source { padding: .4rem .5rem; }
+  .shared-expand, .shared-download { min-height: 2.75rem; }
+}

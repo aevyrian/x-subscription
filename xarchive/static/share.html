@@ -1,2 +1,55 @@
 <!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light dark"><meta name="robots" content="noindex,nofollow"><title>分享的帖子 · 拾存</title><link rel="stylesheet" href="/static/share.css?v=2"><link rel="stylesheet" href="/static/viewer.css?v=1"><script src="/static/viewer.js?v=1" defer></script><script src="/static/share.js?v=1" defer></script></head><body><header class="share-brand"><b>拾存</b><span>帖子分享</span></header><main id="shared-post" aria-live="polite"><p>正在打开帖子…</p></main><footer>此页面仅展示分享的帖子与媒体。</footer></body></html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <meta name="robots" content="noindex,nofollow">
+  <title>分享的帖子 · 拾存</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/static/share.css?v=20261129">
+  <link rel="stylesheet" href="/static/viewer.css?v=20261129">
+  <script src="/static/viewer.js?v=20261129" defer></script>
+  <script src="/static/share.js?v=20261129" defer></script>
+</head>
+<body>
+  <header class="share-masthead">
+    <div class="share-frame share-brand">
+      <svg aria-hidden="true" width="32" height="32" viewBox="0 0 32 32" fill="none">
+        <rect width="32" height="32" rx="9" fill="#5145a5"/>
+        <rect x="7" y="10" width="12" height="16" rx="2" transform="rotate(-11 13 18)" stroke="#fff" opacity=".72" stroke-width="1.6"/>
+        <rect x="11" y="7" width="12" height="16" rx="2" transform="rotate(9 17 15)" fill="#5145a5" stroke="#fff" stroke-width="1.6"/>
+      </svg>
+      <strong>拾存</strong><span class="share-section-name">帖子分享</span>
+    </div>
+  </header>
+  <main class="share-frame">
+    <p id="share-status" role="status">正在读取帖子…</p>
+    <article id="shared-post" aria-labelledby="shared-name" hidden>
+      <header class="shared-author">
+        <span class="shared-avatar" aria-hidden="true"></span>
+        <div class="shared-identity">
+          <h1 id="shared-name"></h1>
+          <div class="shared-meta"><span id="shared-handle"></span><span id="shared-date" hidden></span></div>
+        </div>
+        <a class="shared-source" target="_blank" rel="noopener noreferrer">
+          X 原帖
+          <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 12 12 4M4.5 4h7.5v7.5"/></svg>
+        </a>
+      </header>
+      <p id="shared-text" hidden></p>
+      <div id="shared-media"></div>
+    </article>
+  </main>
+  <template id="shared-attachment">
+    <figure>
+      <div class="shared-preview"></div>
+      <figcaption>
+        <span class="shared-position"></span>
+        <button class="shared-expand" type="button">放大查看</button>
+        <a class="shared-download" download>下载原文件</a>
+      </figcaption>
+    </figure>
+  </template>
+</body>
+</html>

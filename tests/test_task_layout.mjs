@@ -2,7 +2,11 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
 
-const source = fs.readFileSync(new URL('../xarchive/static/app.js', import.meta.url), 'utf8');
+const staticRoot = new URL('../xarchive/static/', import.meta.url);
+const markup = fs.readFileSync(new URL('index.html', staticRoot), 'utf8');
+const scriptNames = Array.from(markup.matchAll(/<script\s+src="\/static\/([\w.-]+\.js)(?:\?[^"]*)?"\s+defer>/g), match => match[1]);
+assert.deepEqual(scriptNames, ['viewer.js','feed.js','management.js','app.js']);
+const scripts = scriptNames.map(filename => new vm.Script(fs.readFileSync(new URL(filename, staticRoot), 'utf8'), {filename}));
 const fixture = [
   {id:'running-id',user:'nasa',status:'running',scanned_posts:128,progress:39},
   {id:'failed-id',user:'chengstudio',status:'failed',error:'连接超时'},
@@ -12,6 +16,7 @@ const fixture = [
 function harness(saved, denied=false) {
   const nodes = new Map(), values = new Map([['shicun.downloadLayout',saved]]), calls = [], intervals=[],listeners=new Map(),timers=new Map();let serial=0;
   const element = (dataset={}) => ({dataset,hidden:false,value:'',open:false,textContent:'',innerHTML:'',
+    querySelector:selector=>node(selector),addEventListener(){},
     classList:{items:new Set(),toggle(name,on){if(on)this.items.add(name);else this.items.delete(name);},contains(name){return this.items.has(name);}},
     setAttribute(name,value){this[name]=value;},showModal(){this.open=true;},close(){this.open=false;}});
   const node = id => {if(!nodes.has(id))nodes.set(id,element());return nodes.get(id);};
@@ -19,18 +24,18 @@ function harness(saved, denied=false) {
   const filters = ['all','active','confirmation','attention','done'].map(filter=>element({filter}));
   const bulkButtons = ['delete','retry','cancel'].map(operation=>element({operation}));
   const sandbox = {console,URLSearchParams,Map,Set,Date,Number,String,Object,Math,AbortController,
-    document:{hidden:false,getElementById:node,addEventListener(type,listener){listeners.set(type,listener);},querySelector(){return null;},querySelectorAll(selector){return selector==='[data-action="task-layout"]'?layouts:selector==='[data-action="task-filter"]'?filters:selector==='[data-action="task-bulk"]'?bulkButtons:[];}},
+    document:{hidden:false,createElement:()=>element(),body:{append(){}},getElementById:node,addEventListener(type,listener){listeners.set(type,listener);},querySelector(){return null;},querySelectorAll(selector){return selector==='[data-action="task-layout"]'?layouts:selector==='[data-action="task-filter"]'?filters:selector==='[data-action="task-bulk"]'?bulkButtons:[];}},
     localStorage:{getItem(key){if(denied)throw Error('unavailable');return values.get(key);},setItem(key,value){if(denied)throw Error('unavailable');values.set(key,value);}},
     location:{search:'?view=tasks'},history:{pushState(state,title,url){sandbox.location.search=url.includes('?')?url.slice(url.indexOf('?')):'';}},window:{scrollY:0,innerHeight:1000,addEventListener(){},scrollTo(){}},
     ResizeObserver:class{observe(){}},requestAnimationFrame(){},matchMedia:()=>({matches:false}),
     setInterval(fn){intervals.push(fn);},setTimeout(fn,delay){timers.set(++serial,{fn,delay});return serial;},clearTimeout(id){timers.delete(id);},confirm:()=>true,
     fetch:()=>new Promise(()=>{})};
   const context=vm.createContext(sandbox);
-  vm.runInContext(source,context);
+  for(const script of scripts)script.runInContext(context);
   context.fixture=fixture;context.calls=calls;
   vm.runInContext(`state={view:'tasks',offset:0};taskItems=fixture;
     api=async(path,method='GET',body)=>{calls.push({path,method,body});
-      if(path==='/stats')return {posts:0,media:0,bloggers:0,active_tasks:1};
+      if(path==='/stats')return {posts:0,media:0,bloggers:0,active_tasks:1,featured_bloggers:[]};
       if(path==='/bloggers')return {items:[]};
       if(path.startsWith('/tasks?')){
         const params=new URLSearchParams(path.split('?')[1]),query=(params.get('q')||'').toLowerCase();
@@ -80,8 +85,8 @@ for(const saved of [undefined,'a','b','invalid']){
 }
 const blocked=harness('b',true);blocked.run('renderTaskContent()');
 assert.match(blocked.node('content').innerHTML,/class="task-card/);
-const markup=fs.readFileSync(new URL('../xarchive/static/index.html',import.meta.url),'utf8');
 assert.doesNotMatch(markup,/data-action="task-layout"/,'The layout selector is no longer part of the page');
+assert.doesNotMatch(markup,/id="task-summary"/,'Task counts belong in their filter buttons');
 
 const app=harness();
 await app.run(`action({dataset:{action:'task-filter',filter:'attention'}})`);
@@ -125,7 +130,7 @@ for(const operation of ['delete','retry','cancel']){
     api=async(path,method='GET',body)=>{calls.push({path,method,body});
       if(path==='/tasks/bulk')return {affected:120,skipped:3,matched:123};
       if(path.startsWith('/tasks?'))return {items:[fixture[1]],total:123,counts:{all:123,active:3,attention:123,done:0}};
-      if(path==='/stats')return {posts:0,media:0,bloggers:0,active_tasks:0};
+      if(path==='/stats')return {posts:0,media:0,bloggers:0,active_tasks:0,featured_bloggers:[]};
       if(path==='/bloggers')return {items:[]};return {};};
     confirm=()=>{throw Error('Bulk actions must not ask for confirmation');};`);
   await bulk.run(`action({dataset:{action:'task-bulk',operation}})`);
@@ -350,13 +355,27 @@ assert.doesNotMatch(onceSummary,/未设计划/,'A once plan is present even thou
 const draftSearch=harness();await draftSearch.run('route()');draftSearch.node('search').value='@draft';
 await draftSearch.intervals[0]();
 assert.equal(draftSearch.node('search').value,'@draft','Background task refresh must not erase an unsubmitted global search');
+
+const overview=harness();
+overview.run(`state={view:'archive',order:'timeline'};
+  const stubApi=api;api=(path)=>path==='/stats'
+    ?stubApi(path).then(data=>({...data,featured_bloggers:[{user:'nasa',display_name:'NASA'}]}))
+    :stubApi(path);`);
+await overview.intervals[0]();
+assert.deepEqual(overview.calls.map(call=>call.path),['/stats'],'Periodic overview must not request full blogger summaries');
+assert.match(overview.node('side-bloggers').innerHTML,/NASA/);
+assert.equal(overview.node('queue-badge').textContent,1);
+
 const history=harness();
 history.run(`pendingTask={...fixture[1],id:'history-id',status:'awaiting_confirmation',task_kind:'history',total_posts:null,media_posts:1001,media_complete:false};taskItems=[pendingTask];taskFilter='all';taskQuery='';`);
 const historyCard=history.run('taskCard(pendingTask)');
 assert.match(historyCard,/待确认/);
 assert.match(historyCard,/总帖数未知/);
 assert.match(historyCard,/至少 1001 条含媒体帖子/);
-for(const choice of ['all','recent300','skip'])assert.match(historyCard,new RegExp('data-choice="'+choice+'"'));
+assert.match(historyCard,/选择范围/);
+assert.doesNotMatch(historyCard,/data-choice=/,'History choices belong in the task dialog');
+const historyDetails=history.run('taskDetails(pendingTask)');
+for(const choice of ['all','recent300','skip'])assert.match(historyDetails,new RegExp('data-choice="'+choice+'"'));
 assert.doesNotMatch(history.run('taskActions(pendingTask)'),/data-action="delete"/,'Pending history must be cancelled before deleting');
 history.run(`pendingTask.media_complete=true;pendingTask.total_posts=2048;`);
 assert.match(history.run('taskCard(pendingTask)'),/X 显示 2048 条帖子/);
@@ -373,4 +392,38 @@ assert.doesNotMatch(history.run(`taskActions({...fixture[1],status:'cancelled',h
 assert.match(history.run(`taskResult({...fixture[0],progress:12})`),/已处理 12 条帖子/,'Progress counts posts, not media files');
 history.run('taskCooldownUntil=0');
 assert.match(history.run(`taskResult({status:'retry',cooldown_scope:'task',cooldown_reason:'查询额度等待',next_run:Date.now()/1000+1800})`),/仅此任务/);
+
+const directory=harness();
+directory.run(`
+  const allPeople=Array.from({length:91},(_,index)=>({
+    user:'user'+String(index).padStart(2,'0'),display_name:'Name '+String(index).padStart(2,'0'),
+    enabled:true,schedule:'monthly',featured:index%2,next_run:index,post_count:7
+  }));
+  api=async(path,method,body)=>{
+    calls.push({path,method,body});
+    if(method==='PATCH')return {};
+    return {items:path==='/bloggers?featured=true'?allPeople.filter(person=>person.featured):allPeople};
+  };
+  location.search='?view=subscriptions&featured=1&plan_order=name';
+`);
+await directory.run('route()');
+assert.equal((directory.node('content').innerHTML.match(/data-plan-user=/g)||[]).length,30);
+await directory.node('next').onclick();
+assert.equal((directory.node('content').innerHTML.match(/data-plan-user=/g)||[]).length,15);
+assert.equal(directory.run('state.plan_order'),'name');
+assert.equal(directory.run('state.featured'),true);
+assert.equal(directory.node('next').disabled,true);
+await directory.node('previous').onclick();
+assert.equal(directory.calls.length,1,'Changing only a directory page must reuse the already loaded rows');
+await directory.run('route()');
+assert.equal(directory.calls.length,2,'An explicit refresh must fetch the directory again');
+await directory.run("action({dataset:{action:'toggle-plan',user:'user01'}})");
+assert.equal(directory.calls.filter(call=>call.path==='/subscriptions').length,3,'Mutations refresh subscription data');
+await directory.run("navigate('bloggers',{featured:1})");
+await directory.node('next').onclick();
+assert.equal((directory.node('content').innerHTML.match(/class="directory-row"/g)||[]).length,15);
+assert.equal(directory.calls.filter(call=>call.path==='/bloggers?featured=true').length,1);
+await directory.run("navigate('bloggers')");
+assert.equal(directory.calls.at(-1).path,'/bloggers','Changing a directory filter must fetch the correct list');
+
 console.log('Task cards, history confirmation, count bounds, global author search, X diagnostics, queue cooldown, bulk actions and race-safe navigation passed.');
