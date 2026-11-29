@@ -13,6 +13,7 @@ from unittest.mock import patch
 from gallery_dl import config, postprocessor
 from xarchive.engine import Engine
 from xarchive.gallery_runner import AtomicMetadataPP, SmartRunner, SmartStop, legacy_main, retry_delay, tweet_media
+from xarchive.library import index_folder
 from xarchive.store import Store
 from xarchive.worker import BatchComplete, DownloadError, HistoryConfirmation, Worker
 
@@ -136,6 +137,32 @@ class SmartEngineTests(unittest.TestCase):
             runner.download_cached()
         self.assertEqual(self.store.query('SELECT progress FROM tasks')[0]['progress'], 1)
         self.assertEqual(json.loads((self.store.downloads / 'example' / '123.json').read_text(encoding='utf-8'))['content'], 'cached body')
+
+    def test_cached_tweet_keeps_visible_quote_in_metadata_and_index(self):
+        self.store.set_setting('x_cookies', {'auth_token': 'test-only'})
+        runner = self.runner()
+        runner.update(crawl_mode='full')
+        raw = complete_tweet()
+        raw['legacy'].update(full_text='cached bo… https://t.co/AbCd', quoted_status_id_str='456')
+        raw['quoted_status_result'] = {'result': {'tweet': {
+            'rest_id': '456', 'legacy': {'id_str': '456', 'full_text': '引用的短预览'},
+            'note_tweet': {'note_tweet_results': {'result': {'text': '被引用帖子的完整长正文'}}},
+            'core': {'user_results': {'result': {'core': {'screen_name': 'quote_author', 'name': '引用作者'}}}},
+        }}}
+        runner.save_tweet(raw, False)
+        settings = Engine(self.store).config(self.task)
+        with patch.dict(config._config, settings, clear=True), patch.dict(postprocessor._cache, {'metadata': AtomicMetadataPP}), \
+                patch('requests.Session.request', side_effect=AssertionError('cached replay requested network')):
+            runner.download_cached()
+        quote = {'tweet_id': '456', 'user': 'quote_author', 'display_name': '引用作者',
+                 'text': '被引用帖子的完整长正文', 'url': 'https://x.com/quote_author/status/456',
+                 'unavailable': False}
+        metadata = json.loads((self.store.downloads / 'example' / '123.json').read_text(encoding='utf-8'))
+        self.assertEqual(metadata['quoted_tweet'], quote)
+        index_folder(self.store, 'example')
+        profile = self.store.query("SELECT quote_ref,body_completeness FROM post_profile WHERE post_id='123'")[0]
+        self.assertEqual(json.loads(profile['quote_ref']), quote)
+        self.assertEqual(profile['body_completeness'], 'truncated')
 
     def test_recovered_finished_listing_indexes_saved_post_without_reopening_x(self):
         for kind, next_cursor in (('history', None), ('incremental', None), ('incremental', 'older-page')):

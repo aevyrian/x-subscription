@@ -5,10 +5,11 @@ import time
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from fastapi import Depends, HTTPException
+from fastapi import Depends, HTTPException, Request
 from fastapi.responses import FileResponse
 
 from .library import safe_file
+from .http_cache import cached_file_response
 
 STATIC = Path(__file__).resolve().parent / 'static'
 
@@ -79,13 +80,14 @@ def register_sharing(app, store, admin, origin):
         return post
 
     @app.get('/s/{token}/media/{identifier}')
-    def public_media(token: str, identifier: int, download: bool = False):
+    def public_media(token: str, identifier: int, request: Request, download: bool = False):
         post = shared_post(token)
         rows = store.query('SELECT path FROM media WHERE id=? AND post_id=?', (identifier, post['id']))
         if not rows:
             raise HTTPException(404, '媒体不存在')
         try:
             path = safe_file(store, rows[0]['path'])
-        except ValueError:
-            raise HTTPException(404, '媒体文件不可用')
-        return FileResponse(path, filename=path.name if download else None)
+            return cached_file_response(request, path, filename=path.name if download else None,
+                                        cache_control='private, no-store')
+        except (ValueError, FileNotFoundError, NotADirectoryError):
+            raise HTTPException(404, '媒体文件不可用') from None

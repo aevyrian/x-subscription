@@ -1,0 +1,194 @@
+.xa-queue-root { display: none; }
+.xa-queue-anchor { position: relative; }
+.xa-queue-anchor > #queue-trigger { display: inline-flex; border-radius: 999px; }
+.masthead #queue-trigger:is([data-state="running"], [data-state="queued"], [aria-expanded="true"]) {
+  color: var(--accent);
+  background: var(--selected-bg);
+}
+.masthead #queue-trigger:is([data-state="confirmation"], [data-state="cooldown"], [data-state="retry"]) {
+  color: var(--gold);
+  background: var(--gold-bg);
+}
+.masthead #queue-trigger:is([data-state="confirmation"], [data-state="cooldown"], [data-state="retry"]) #queue-badge {
+  color: inherit;
+  background: color-mix(in srgb, var(--gold) 12%, var(--gold-bg));
+}
+
+:is(.xa-queue-anchor, .xa-queue-root) button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+:is(.xa-queue-drawer, .xa-queue-root) svg { flex: 0 0 auto; inline-size: 16px; block-size: 16px; }
+
+.xa-queue-dock {
+  display: flex;
+  align-items: flex-end;
+  flex-wrap: wrap-reverse;
+  gap: 8px;
+  max-inline-size: calc(100% - 64px);
+}
+
+.xa-queue-capsule, .xa-queue-new, .xa-queue-drawer {
+  pointer-events: auto;
+  border: 1px solid var(--line);
+  background: var(--surface);
+}
+
+.xa-queue-capsule {
+  display: grid;
+  min-inline-size: 0;
+  max-inline-size: min(340px, 100%);
+  border-radius: 16px;
+  box-shadow: var(--card-shadow);
+  color: var(--muted);
+}
+
+.xa-queue-capsule[data-state="idle"]:not(:has(.xa-queue-feedback:not(:empty))) { border-radius: 999px; box-shadow: none; }
+.xa-queue-capsule:is([data-state="running"], [data-state="queued"]) { color: var(--accent); background: var(--selected-bg); }
+.xa-queue-capsule:is([data-state="confirmation"], [data-state="cooldown"], [data-state="retry"]) {
+  color: var(--gold);
+  background: var(--gold-bg);
+  border-color: color-mix(in srgb, var(--gold) 26%, var(--gold-bg));
+}
+
+.xa-queue-toggle, .xa-queue-new {
+  min-block-size: 42px;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  padding: 8px 12px;
+  border-radius: inherit;
+  font-size: .875rem;
+  font-weight: 640;
+  line-height: 1.45;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+
+.xa-queue-toggle {
+  justify-content: flex-start;
+  gap: 8px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+}
+
+.xa-queue-toggle:hover { background: color-mix(in srgb, currentColor 7%, transparent); }
+.xa-queue-new { border-radius: 12px; color: var(--accent); box-shadow: var(--card-shadow); }
+.xa-queue-new[aria-disabled="true"], .xa-queue-row [aria-disabled="true"] { opacity: .65; cursor: wait; }
+.xa-queue-detail, .xa-queue-feedback {
+  margin: 0 12px 8px;
+  font-size: .8125rem;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.xa-queue-feedback { color: var(--muted); }
+.xa-queue-feedback:empty { margin: 0; }
+:is(.xa-queue-drawer, .xa-queue-root) progress {
+  display: block;
+  block-size: 6px;
+  inline-size: 100%;
+  max-inline-size: 264px;
+  accent-color: var(--accent);
+  border-radius: 999px;
+  overflow: hidden;
+}
+.xa-queue-capsule progress { inline-size: calc(100% - 24px); margin: 0 12px 8px; }
+
+.xa-queue-drawer {
+  display: flex;
+  flex-direction: column;
+  inline-size: min(424px, 100%);
+  max-block-size: min(560px, 65vh);
+  max-block-size: min(560px, 65dvh);
+  border-radius: var(--panel-radius);
+  box-shadow: var(--shadow);
+}
+.xa-queue-anchor > .xa-queue-drawer {
+  position: absolute;
+  z-index: 15;
+  inset: calc(100% + 8px) 0 auto auto;
+  inline-size: min(424px, calc(100vw - 32px));
+}
+
+.xa-queue-header {
+  flex: none;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px 8px 16px;
+  border-bottom: 1px solid var(--line);
+}
+
+.xa-queue-title { font-size: 1rem; line-height: 1.4; font-weight: 680; overflow-wrap: anywhere; }
+.xa-queue-center, .xa-queue-close, .xa-queue-author {
+  background: transparent;
+  border-color: transparent;
+}
+.xa-queue-center { color: var(--accent); padding-inline: 4px; font-size: .8125rem; white-space: nowrap; }
+.xa-queue-center svg { inline-size: 13px; block-size: 13px; }
+.xa-queue-close { inline-size: 36px; block-size: 36px; padding: 0; color: var(--muted); }
+.xa-queue-body { min-block-size: 0; padding: 0 16px; overflow: auto; overscroll-behavior: contain; }
+.xa-queue-body > .xa-queue-new { margin-block: 8px; background: var(--selected-bg); border-color: transparent; box-shadow: none; }
+.xa-queue-body > .xa-queue-feedback { margin: 8px 0; }
+.xa-queue-body > .xa-queue-feedback:empty { display: none; }
+.xa-queue-notice { padding: 16px 0; color: var(--muted); font-size: .875rem; overflow-wrap: anywhere; }
+.xa-queue-reload { margin-block: 0 8px; font-size: .8125rem; }
+.xa-queue-list { list-style: none; margin: 0; padding: 0; }
+.xa-queue-row { padding: 8px 0; border-bottom: 1px solid var(--line); }
+.xa-queue-row:last-child { border-bottom: 0; }
+.xa-queue-row-main { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 8px; }
+.xa-queue-author {
+  justify-self: start;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  padding: 4px 0;
+  color: var(--ink);
+  text-align: start;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+.xa-queue-author:hover { color: var(--accent); background: transparent; text-decoration: underline; text-underline-offset: 2px; }
+.xa-queue-badge { border-radius: 5px; padding: 2px 6px; background: var(--soft); color: var(--muted); font-size: .8125rem; white-space: nowrap; }
+.xa-queue-badge[data-state="running"] { background: var(--selected-bg); color: var(--accent); }
+.xa-queue-badge:is([data-state="retry"], [data-state="awaiting_confirmation"]) { background: var(--gold-bg); color: var(--gold); }
+.xa-queue-badge[data-state="failed"] { color: var(--red); }
+.xa-queue-badge[data-state="succeeded"] { color: var(--green); }
+.xa-queue-action, .xa-queue-choice { min-block-size: 40px; padding: 4px 8px; font-size: .8125rem; }
+.xa-queue-row-detail, .xa-queue-error { color: var(--muted); font-size: .8125rem; line-height: 1.5; overflow-wrap: anywhere; }
+.xa-queue-error:not(:empty) { margin-top: 4px; color: var(--red); }
+.xa-queue-row-progress { margin: 4px 0; }
+.xa-queue-range { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.xa-queue-rail { color: var(--ink); min-inline-size: 0; }
+.xa-queue-rail-count { margin: 4px 0; color: var(--muted); font-size: .8125rem; }
+.xa-queue-rail .xa-queue-row-main { grid-template-columns: minmax(0,1fr) auto; }
+.xa-queue-rail .xa-queue-action { grid-column: 1 / -1; justify-self: start; }
+.xa-queue-rail .xa-queue-row-progress { width: 100%; }
+.xa-queue-rail :is(.xa-queue-new,.xa-queue-reload,.xa-queue-rail-open) { min-block-size: 40px; margin: 4px 4px 0 0; text-align: start; }
+.xa-queue-rail .xa-queue-rail-open { color: var(--accent); }
+.xa-queue-more-label { min-block-size: 40px; padding-block: 10px; color: var(--muted); font-size: .8125rem; cursor: pointer; }
+.xa-queue-row-main button, .xa-queue-drawer button { min-block-size: 40px; }
+.xa-queue-rail [hidden], .xa-queue-drawer [hidden] { display: none !important; }
+
+@media (max-width: 660px) {
+  .xa-queue-anchor { display: none; }
+  .xa-queue-root {
+    --xa-queue-bottom: max(12px, env(safe-area-inset-bottom));
+    position: fixed;
+    z-index: 13;
+    inset: auto max(12px, env(safe-area-inset-right)) var(--xa-queue-bottom) max(12px, env(safe-area-inset-left));
+    display: grid;
+    justify-items: start;
+    gap: 8px;
+    pointer-events: none;
+    color: var(--ink);
+  }
+  .xa-queue-root > .xa-queue-drawer {
+    max-block-size: min(560px, 65dvh, calc(100dvh - max(12px, env(safe-area-inset-top)) - var(--xa-queue-bottom) - 120px));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :is(.xa-queue-drawer, .xa-queue-root, .xa-queue-rail) progress:indeterminate { appearance: none; background: var(--line); }
+  :is(.xa-queue-drawer, .xa-queue-root, .xa-queue-rail) progress:indeterminate::-webkit-progress-bar { background: var(--line); }
+  :is(.xa-queue-drawer, .xa-queue-root, .xa-queue-rail) progress:indeterminate::-webkit-progress-value { background: transparent; animation: none; }
+  :is(.xa-queue-drawer, .xa-queue-root, .xa-queue-rail) progress:indeterminate::-moz-progress-bar { background: transparent; animation: none; }
+}

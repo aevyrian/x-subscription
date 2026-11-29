@@ -2,38 +2,33 @@
 
 const sharedPost = document.getElementById('shared-post');
 const shareStatus = document.getElementById('share-status');
+const sharedAttachment = document.getElementById('shared-attachment');
+const sharedMedia = document.getElementById('shared-media');
 
 function renderSharedAttachment(item, index, total) {
-  const element = document.getElementById('shared-attachment').content.cloneNode(true);
-  const preview = element.querySelector('.shared-preview');
-  const kind = item.kind === 'video' ? '视频' : '图片';
-  const label = total > 1 ? kind + ' ' + (index + 1) + ' / ' + total : kind;
+  const element = sharedAttachment.content.firstElementChild.cloneNode(true);
+  const isVideo = item.kind === 'video';
+  const kind = isVideo ? '视频' : '图片';
+  const label = total > 1 ? kind + ' ' + (index + 1) : kind;
+  const button = element.querySelector(isVideo ? '.shared-expand' : '.shared-image');
+  button.hidden = false;
+  button.dataset.index = String(index);
+  button.setAttribute('aria-label', '放大查看' + label);
 
-  if (item.kind === 'video') {
-    const video = document.createElement('video');
-    video.controls = true;
-    video.playsInline = true;
+  if (isVideo) {
+    const video = element.querySelector('video');
+    video.hidden = false;
     video.preload = index === 0 ? 'metadata' : 'none';
     video.setAttribute('aria-label', label);
     video.src = item.url;
-    preview.append(video);
   } else {
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.className = 'shared-image';
-    button.dataset.index = index;
-    button.setAttribute('aria-label', '放大' + label);
-    const image = document.createElement('img');
+    const image = button.querySelector('img');
     image.alt = label;
     image.loading = index === 0 ? 'eager' : 'lazy';
-    image.decoding = 'async';
     image.src = item.url;
-    button.append(image);
-    preview.append(button);
   }
 
   element.querySelector('.shared-position').textContent = label;
-  element.querySelector('.shared-expand').dataset.index = index;
   const download = element.querySelector('.shared-download');
   download.href = item.url + '?download=true';
   download.setAttribute('aria-label', '下载' + label + '原文件');
@@ -42,40 +37,53 @@ function renderSharedAttachment(item, index, total) {
 
 async function loadSharedPost() {
   try {
-    const response = await fetch(location.pathname.replace(/\/$/, '') + '/data');
-    if (!response.ok) throw Error(response.status === 404 ? '这个分享已停止或不存在。' : '暂时无法读取帖子，请刷新重试。');
+    const base = location.pathname.replace(/\/$/, '');
+    const response = await fetch(base + '/data');
+    if (!response.ok) {
+      shareStatus.textContent = response.status === 404 ? '这个分享已停止或不存在。' : '暂时无法读取帖子，请刷新重试。';
+      return;
+    }
     const post = await response.json();
-    const name = post.display_name || post.user;
+    const name = String(post.display_name || post.user || '未知作者');
     document.title = name + ' 的帖子 · 拾存';
     document.getElementById('shared-name').textContent = name;
     document.querySelector('.shared-avatar').textContent = Array.from(name)[0] || '';
-    document.getElementById('shared-handle').textContent = '@' + post.user;
+    document.getElementById('shared-handle').textContent = post.user ? '@' + post.user : '';
     if (post.posted_at) {
       const date = document.getElementById('shared-date');
-      date.textContent = post.posted_at.replace('T', ' ');
+      date.dateTime = String(post.posted_at);
+      date.textContent = date.dateTime.replace('T', ' ');
       date.hidden = false;
     }
+
     const source = document.querySelector('.shared-source');
-    if (/^\d{1,25}$/.test(post.id)) {
-      source.href = 'https://x.com/' + encodeURIComponent(post.user) + '/status/' + post.id;
-    } else {
-      source.hidden = true;
+    if (/^[A-Za-z0-9_]{1,15}$/.test(post.user || '') && /^\d{1,25}$/.test(post.id)) {
+      source.href = 'https://x.com/' + post.user + '/status/' + post.id;
+      source.hidden = false;
     }
     if (post.content) {
       const content = document.getElementById('shared-text');
       content.textContent = post.content;
       content.hidden = false;
     }
-    const media = document.getElementById('shared-media');
-    media.replaceChildren(...post.media.map((item, index) => renderSharedAttachment(item, index, post.media.length)));
-    media.addEventListener('click', event => {
-      const button = event.target.closest('button[data-index]');
-      if (button) openMedia(post.media, Number(button.dataset.index));
-    });
+
+    const prefix = base + '/media/';
+    const items = (Array.isArray(post.media) ? post.media : []).filter(item =>
+      typeof item?.url === 'string' && item.url.startsWith(prefix) && /^\d+$/.test(item.url.slice(prefix.length)));
+    if (items.length) {
+      sharedMedia.dataset.layout = ['empty', 'single', 'pair', 'trio', 'quad'][items.length] || 'grid';
+      sharedMedia.replaceChildren(...items.map((item, index) => renderSharedAttachment(item, index, items.length)));
+      document.getElementById('shared-media-count').textContent = items.length + ' 项';
+      document.querySelector('.shared-gallery').hidden = false;
+      sharedMedia.addEventListener('click', event => {
+        const button = event.target.closest('button[data-index]');
+        if (button) openMedia(items, Number(button.dataset.index));
+      });
+    }
     shareStatus.hidden = true;
     sharedPost.hidden = false;
-  } catch (error) {
-    shareStatus.textContent = error instanceof TypeError ? '暂时无法连接，请刷新重试。' : error.message;
+  } catch {
+    shareStatus.textContent = '暂时无法读取帖子，请刷新重试。';
   }
 }
 

@@ -4,7 +4,10 @@ ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 XARCHIVE_DATA=/data
 LABEL org.opencontainers.image.source="https://github.com/aevyrian/x-subscription"
 WORKDIR /app
 COPY requirements.txt ./
-RUN pip install --no-cache-dir -r requirements.txt \
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ffmpeg \
+    && rm -rf /var/lib/apt/lists/* \
+    && pip install --no-cache-dir -r requirements.txt \
     && groupadd --gid 10001 archive \
     && useradd --uid 10001 --gid archive --no-create-home archive \
     && mkdir /data && chown archive:archive /data

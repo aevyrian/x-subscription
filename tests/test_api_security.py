@@ -144,12 +144,12 @@ class ApiSecurityTest(unittest.TestCase):
             self.assertEqual(response.status_code, 503)
             self.assertNotEqual(response.json()['status'], 'ok')
             self.assertFalse(response.json()['worker'])
-            app.state.worker.thread = SimpleNamespace(is_alive=lambda: True)
-            app.state.worker.last_tick = time.monotonic()
+            app.state.worker.threads = {lane: SimpleNamespace(is_alive=lambda: True) for lane in ('fast', 'slow')}
+            app.state.worker.last_tick = dict.fromkeys(('fast', 'slow'), time.monotonic())
             response = client.get('/health')
             self.assertEqual(response.status_code, 200)
             self.assertTrue(response.json()['worker'])
-            app.state.worker.last_tick = time.monotonic() - 600
+            app.state.worker.last_tick['slow'] = time.monotonic() - 600
             self.assertEqual(client.get('/health').status_code, 503)
         finally:
             client.close()

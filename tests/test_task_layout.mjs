@@ -5,7 +5,14 @@ import vm from 'node:vm';
 const staticRoot = new URL('../xarchive/static/', import.meta.url);
 const markup = fs.readFileSync(new URL('index.html', staticRoot), 'utf8');
 const scriptNames = Array.from(markup.matchAll(/<script\s+src="\/static\/([\w.-]+\.js)(?:\?[^"]*)?"\s+defer>/g), match => match[1]);
-assert.deepEqual(scriptNames, ['viewer.js','feed.js','management.js','app.js']);
+assert.deepEqual(scriptNames, ['viewer.js','video_player.js','feed.js','profile.js','export_studio.js','management.js','queue.js','app.js']);
+assert.match(markup, /<div id="queue-anchor"[^>]*>\s*<button[^>]*id="queue-trigger"[^>]*aria-controls="xa-queue-drawer"[^>]*>[^\n]*id="queue-badge"/);
+assert.doesNotMatch(markup.match(/<button[^>]*id="queue-trigger"[^>]*>/)?.[0] || '', /data-nav=/);
+const staticVersions = Array.from(markup.matchAll(/\b(?:href|src)\s*=\s*(["'])(\/static\/[^"']+)\1/g),
+  ([,,url]) => new URL(url, staticRoot).searchParams.get('v'));
+assert.ok(staticVersions.length && /^\d{8}(?:v|-x)\d+$/.test(staticVersions[0]));
+assert.equal(new Set(staticVersions).size, 1, '所有静态资源必须使用同一个非空版本号');
+assert.doesNotMatch(markup,/\sstyle\s*=/i);
 const scripts = scriptNames.map(filename => new vm.Script(fs.readFileSync(new URL(filename, staticRoot), 'utf8'), {filename}));
 const fixture = [
   {id:'running-id',user:'nasa',status:'running',scanned_posts:128,progress:39},
@@ -15,16 +22,17 @@ const fixture = [
 
 function harness(saved, denied=false) {
   const nodes = new Map(), values = new Map([['shicun.downloadLayout',saved]]), calls = [], intervals=[],listeners=new Map(),timers=new Map();let serial=0;
-  const element = (dataset={}) => ({dataset,hidden:false,value:'',open:false,textContent:'',innerHTML:'',
-    querySelector:selector=>node(selector),addEventListener(){},
+  const element = (dataset={}) => ({dataset,hidden:false,value:'',open:false,textContent:'',innerHTML:'',focus(){this.focused=true;},
+    querySelector:selector=>node(selector),querySelectorAll:()=>[],addEventListener(){},
     classList:{items:new Set(),toggle(name,on){if(on)this.items.add(name);else this.items.delete(name);},contains(name){return this.items.has(name);}},
     setAttribute(name,value){this[name]=value;},showModal(){this.open=true;},close(){this.open=false;}});
   const node = id => {if(!nodes.has(id))nodes.set(id,element());return nodes.get(id);};
+  node('.task-bulk-actions').parentElement={insertAdjacentHTML(){}};
   const layouts = ['a','b'].map(layout=>element({layout}));
   const filters = ['all','active','confirmation','attention','done'].map(filter=>element({filter}));
-  const bulkButtons = ['delete','retry','cancel'].map(operation=>element({operation}));
+  const bulkButtons = ['delete','retry','cancel'].map(operation=>element({operation,scope:'filtered'}));
   const sandbox = {console,URLSearchParams,Map,Set,Date,Number,String,Object,Math,AbortController,
-    document:{hidden:false,createElement:()=>element(),body:{append(){}},getElementById:node,addEventListener(type,listener){listeners.set(type,listener);},querySelector(){return null;},querySelectorAll(selector){return selector==='[data-action="task-layout"]'?layouts:selector==='[data-action="task-filter"]'?filters:selector==='[data-action="task-bulk"]'?bulkButtons:[];}},
+    document:{hidden:false,createElement:()=>element(),body:{append(){}},getElementById:node,addEventListener(type,listener){listeners.set(type,listener);},querySelector(selector){return selector==='.task-bulk-actions'?node(selector):null;},querySelectorAll(selector){return selector==='[data-action="task-layout"]'?layouts:selector==='[data-action="task-filter"]'?filters:selector==='[data-action="task-bulk"]'?bulkButtons:[];}},
     localStorage:{getItem(key){if(denied)throw Error('unavailable');return values.get(key);},setItem(key,value){if(denied)throw Error('unavailable');values.set(key,value);}},
     location:{search:'?view=tasks'},history:{pushState(state,title,url){sandbox.location.search=url.includes('?')?url.slice(url.indexOf('?')):'';}},window:{scrollY:0,innerHeight:1000,addEventListener(){},scrollTo(){}},
     ResizeObserver:class{observe(){}},requestAnimationFrame(){},matchMedia:()=>({matches:false}),
@@ -37,6 +45,8 @@ function harness(saved, denied=false) {
     api=async(path,method='GET',body)=>{calls.push({path,method,body});
       if(path==='/stats')return {posts:0,media:0,bloggers:0,active_tasks:1,featured_bloggers:[]};
       if(path==='/bloggers')return {items:[]};
+      if(path==='/tasks/bulk/preview')return {snapshot_id:'snapshot',matched:1,eligible:1,skipped:0};
+      if(path==='/tasks/bulk')return {affected:1,skipped:0};
       if(path.startsWith('/tasks?')){
         const params=new URLSearchParams(path.split('?')[1]),query=(params.get('q')||'').toLowerCase();
         const matches=fixture.filter(row=>(row.user+' '+(row.post_id||'')+' '+row.id).includes(query));
@@ -77,6 +87,36 @@ navigation.run(`api=async()=>{throw Error('暂时离线')};location.search='?vie
 await navigation.run('failedRoute');
 assert.match(navigation.node('content').innerHTML,/暂时无法读取设置/,'A failed page request must not remain a loading screen');
 assert.match(navigation.node('content').innerHTML,/暂时离线/);
+
+const integration=harness();
+integration.run(`window.xarchiveQueue={init(hooks){queueHooks=hooks;},toggleDrawer(){queueToggles++;}};queueHooks=null;queueToggles=0;`);
+await integration.run('enter()');
+assert.equal(await integration.run(`typeof queueHooks.onTasksChanged`),'function');
+integration.run(`state={view:'favorites'};location.search='?view=favorites';$('queue-trigger').onclick();`);
+assert.equal(integration.run('queueToggles'),1,'The top-bar trigger opens quick view without navigation');
+assert.equal(integration.context.location.search,'?view=favorites');
+await integration.run(`queueHooks.openTasks('confirmation')`);
+assert.equal(integration.context.location.search,'?view=tasks');
+assert.equal(integration.run('taskFilter'),'confirmation');
+integration.run(`location.search='?view=tasks&offset=50';$('queue-trigger').onclick();queueHooks.openTasks('active');`);
+assert.equal(integration.run('queueToggles'),2,'Quick view is available on the full download page too');
+assert.equal(integration.context.location.search,'?view=tasks&offset=50');
+assert.equal(integration.node('main-content').focused,true,'The full center link returns focus without a duplicate navigation');
+integration.run(`pollTasksView=async()=>{calls.push({path:'task-poll'});};`);
+await integration.run('queueHooks.onTasksChanged()');
+assert.equal(integration.calls.at(-1).path,'task-poll');
+integration.run(`state={view:'archive',user:'example',tab:'downloads'};pollProfileDownloads=async()=>{calls.push({path:'profile-poll'});};`);
+await integration.run('queueHooks.onTasksChanged()');
+assert.equal(integration.calls.at(-1).path,'profile-poll');
+integration.run(`state={view:'settings'};location.search='?view=settings';api=async()=>{throw Error('测试中的归档网络失败');};`);
+assert.equal(await integration.run('queueHooks.refreshArchive(false)'),false,'A failed navigation must not advance the archive cursor');
+assert.equal(integration.context.location.search,'?order=timeline','Non-archive routes go to the latest unfiltered archive');
+integration.run(`api=async()=>({items:[],total:0});`);
+assert.equal(await integration.run('queueHooks.refreshArchive(true)'),true);
+integration.run(`let releaseArchive, waitingArchive; api=()=>new Promise(resolve=>releaseArchive=resolve);waitingArchive=queueHooks.refreshArchive(true);location.search='?view=settings';api=async()=>({});awayRoute=route();`);
+await integration.run('awayRoute');
+integration.run(`releaseArchive({items:[],total:0})`);
+assert.equal(await integration.run('waitingArchive'),false,'Switching away must not acknowledge a stale archive response');
 
 for(const saved of [undefined,'a','b','invalid']){
   const fixed=harness(saved);fixed.run('renderTaskContent()');
@@ -124,33 +164,62 @@ app.calls.length=0;
 await app.run(`action({dataset:{action:'delete',id:'failed-id'}})`);
 assert.equal(app.calls.find(call=>call.method==='POST').path,'/tasks/failed-id/delete');
 
+const dto=harness();
+dto.run(`record={...fixture[1],status:'retry',status_label:'后端等待标签',wait_reason:'仅此任务冷却',progress_summary:'已扫描 18 条， 总帖数未知',
+  actions:{can_retry:true,can_cancel:false,can_delete:false,can_confirm:false}}`);
+for(const surface of ['taskCard(record)','taskDetails(record)','profileTaskDetail(record)']){
+  const html=dto.run(surface);
+  assert.match(html,/后端等待标签/);
+  assert.match(html,/仅此任务冷却/);
+  assert.match(html,/已扫描 18 条， 总帖数未知/);
+  assert.match(html,/重试<\/button>/);
+  assert.doesNotMatch(html,/取消(?:任务)?<\/button>|删除记录<\/button>/);
+}
+
 for(const operation of ['delete','retry','cancel']){
   const bulk=harness();bulk.context.operation=operation;
-  bulk.run(`taskFilter='attention';taskQuery='cheng';taskItems=[fixture[1]];
+  bulk.run(`taskFilter='attention';taskQuery='cheng';taskItems=[fixture[1]];total=123;
     api=async(path,method='GET',body)=>{calls.push({path,method,body});
+      if(path==='/tasks/bulk/preview')return {snapshot_id:'p123',matched:123,eligible:120,skipped:3};
       if(path==='/tasks/bulk')return {affected:120,skipped:3,matched:123};
       if(path.startsWith('/tasks?'))return {items:[fixture[1]],total:123,counts:{all:123,active:3,attention:123,done:0}};
       if(path==='/stats')return {posts:0,media:0,bloggers:0,active_tasks:0,featured_bloggers:[]};
       if(path==='/bloggers')return {items:[]};return {};};
-    confirm=()=>{throw Error('Bulk actions must not ask for confirmation');};`);
-  await bulk.run(`action({dataset:{action:'task-bulk',operation}})`);
+    confirm=()=>{throw Error('Unexpected native batch confirmation');};`);
+  await bulk.run(`action({dataset:{action:'task-bulk',operation,scope:'filtered'}})`);
+  assert.equal(bulk.calls.filter(call=>call.method==='POST').length,1);
+  assert.match(bulk.node('task-bulk-confirm-summary').textContent,/123.*120.*3/s);
+  await bulk.node('task-bulk-approve').onclick();
   const calls=bulk.calls.filter(call=>call.method==='POST');
-  assert.equal(calls.length,1,'One batch request must cover the complete filter, not loop over the loaded page');
-  assert.equal(calls[0].path,'/tasks/bulk');
-  assert.equal(JSON.stringify(calls[0].body),JSON.stringify({action:operation,filter:'attention',q:'cheng'}));
+  assert.deepEqual(calls.map(row=>row.path),['/tasks/bulk/preview','/tasks/bulk']);
+  assert.equal(JSON.stringify(calls[0].body),JSON.stringify({action:operation,scope:'filtered',filter:'attention',q:'cheng'}));
+  assert.equal(calls[1].body.snapshot_id,'p123');
   assert.match(bulk.node('toast').textContent,/120/);
   assert.match(bulk.node('toast').textContent,/跳过 3/);
   assert.equal(bulk.run('total'),123);
   assert.match(bulk.calls.find(call=>call.path.startsWith('/tasks?')).path,/filter=attention/);
 }
+const driftBatch=harness();
+driftBatch.run(`total=3;normalApi=api;api=(path,method,body,signal)=>{
+  if(path==='/tasks/bulk'){calls.push({path,method,body});throw Object.assign(Error('drift'),{status:409});}
+  return normalApi(path,method,body,signal);};`);
+await driftBatch.run(`action({dataset:{action:'task-bulk',operation:'cancel',scope:'filtered'}})`);
+await driftBatch.node('task-bulk-approve').onclick();
+assert.match(driftBatch.node('task-bulk-confirm-summary').textContent,/任务状态已变化/);
+assert.equal(driftBatch.node('task-bulk-confirmation').hidden,false);
+assert.equal(driftBatch.calls.filter(call=>call.path==='/tasks/bulk').length,1);
+assert.equal(driftBatch.calls.filter(call=>call.path.startsWith('/tasks?')).length,1);
 const pendingBatch=harness();
-pendingBatch.run(`normalApi=api;api=(path,method,body)=>{if(path==='/tasks/bulk'){calls.push({path,method,body});return new Promise(resolve=>finishBatch=resolve);}return normalApi(path,method,body);};`);
-const firstBatch=pendingBatch.run(`action({dataset:{action:'task-bulk',operation:'cancel'}})`);
-await pendingBatch.run(`action({dataset:{action:'task-bulk',operation:'delete'}})`);
-assert.equal(pendingBatch.calls.filter(call=>call.method==='POST').length,1,'An in-flight batch must block a second task mutation');
+pendingBatch.run(`taskBulkSelected.add('running-id');normalApi=api;api=(path,method,body)=>{if(path==='/tasks/bulk'){calls.push({path,method,body});return new Promise(resolve=>finishBatch=resolve);}return normalApi(path,method,body);};`);
+await pendingBatch.run(`action({dataset:{action:'task-bulk',operation:'cancel',scope:'selected'}})`);
+const firstBatch=pendingBatch.node('task-bulk-approve').onclick();
+await pendingBatch.run(`action({dataset:{action:'task-bulk',operation:'delete',scope:'selected'}})`);
+assert.equal(pendingBatch.calls.filter(call=>call.method==='POST').length,2,'An in-flight batch must block a second task mutation');
 pendingBatch.run(`finishBatch({affected:1,skipped:0,matched:1})`);await firstBatch;
-pendingBatch.run(`api=(path,method,body)=>path==='/tasks/bulk'?Promise.reject(Error('fixture offline')):normalApi(path,method,body);`);
-await assert.rejects(pendingBatch.run(`action({dataset:{action:'task-bulk',operation:'cancel'}})`),/fixture offline/);
+pendingBatch.run(`taskBulkSelected.add('running-id');api=(path,method,body)=>path==='/tasks/bulk'?Promise.reject(Error('fixture offline')):normalApi(path,method,body);`);
+await pendingBatch.run(`action({dataset:{action:'task-bulk',operation:'cancel',scope:'selected'}})`);
+await pendingBatch.node('task-bulk-approve').onclick();
+assert.match(pendingBatch.node('task-bulk-confirm-summary').textContent,/fixture offline/);
 assert.equal(pendingBatch.run('taskMutationBusy'),false,'A failed batch must release the action controls');
 
 assert.match(app.run('scheduleOptions()'),/value="quarterly" selected/);
@@ -241,11 +310,12 @@ assert.equal(pendingSearch.bulkButtons[0].disabled,false);
 pendingSearch.calls.length=0;
 pendingSearch.listeners.get('input')({target:{id:'task-search',value:''}});
 assert.equal(pendingSearch.bulkButtons[0].disabled,true,'Search changes must disable visible batch controls immediately');
-await pendingSearch.run(`action({dataset:{action:'task-bulk',operation:'delete'}})`);
+await pendingSearch.run(`action({dataset:{action:'task-bulk',operation:'delete',scope:'filtered'}})`);
 assert.equal(pendingSearch.calls.some(call=>call.path==='/tasks/bulk'),false,'Changing search must block bulk operations until the new results load');
 await pendingSearch.runTimer(200);
 assert.equal(pendingSearch.bulkButtons[0].disabled,false);
-await pendingSearch.run(`action({dataset:{action:'task-bulk',operation:'delete'}})`);
+await pendingSearch.run(`action({dataset:{action:'task-bulk',operation:'delete',scope:'filtered'}})`);
+await pendingSearch.node('task-bulk-approve').onclick();
 assert.equal(pendingSearch.calls.find(call=>call.path==='/tasks/bulk').body.q,'','Bulk actions resume with the displayed search after it loads');
 const lateSearch=harness();
 lateSearch.run(`api=(path,method,body,signal)=>new Promise(resolve=>pendingResult={resolve,signal});oldRoute=route();`);
@@ -255,7 +325,7 @@ lateSearch.run(`pendingResult.resolve({items:fixture,total:3,counts:{all:3,activ
 await lateSearch.run('oldRoute');
 assert.equal(lateSearch.bulkButtons[0].disabled,true,'An old response cannot re-enable bulk controls for a new search');
 const failedBatchSearch=harness();await failedBatchSearch.run('route()');
-failedBatchSearch.run(`api=(path)=>path==='/tasks/bulk'?new Promise((resolve,reject)=>failBatch=reject):Promise.resolve({});`);
+failedBatchSearch.run(`api=(path)=>path==='/tasks/bulk/preview'?new Promise((resolve,reject)=>failBatch=reject):Promise.resolve({});`);
 const batchButton=failedBatchSearch.bulkButtons[0];batchButton.dataset.action='task-bulk';
 batchButton.closest=selector=>selector==='[data-action]'?batchButton:null;
 const failingClick=failedBatchSearch.listeners.get('click')({target:batchButton});
@@ -274,8 +344,12 @@ await search.run(`location.search='?view=settings';route()`);
 assert.equal([...search.timers.values()].some(timer=>timer.delay===200),false,'Leaving tasks must cancel a pending search');
 
 const intake=harness();intake.node('intake-url').value='https://x.com/example/status/123';intake.node('intake-schedule').value='quarterly';
+intake.run(`location.search='?view=bloggers';addNotices=[];window.xarchiveQueue={notifyQueued:data=>addNotices.push(data)};`);
 await intake.node('intake-form').onsubmit({preventDefault(){},submitter:{disabled:false}});
 assert.equal(intake.calls.find(call=>call.method==='POST').body.schedule,'once','A single post never starts an automatic schedule');
+assert.equal(intake.context.location.search,'?view=bloggers','Adding a post keeps the current route');
+assert.deepEqual(intake.calls.map(call=>call.path),['/tasks']);
+assert.equal(intake.run('addNotices.length'),1);
 app.calls.length=0;
 await app.run(`action({dataset:{action:'download-user',user:'spacex'}})`);
 const submit=app.calls.find(call=>call.method==='POST');
@@ -290,7 +364,7 @@ await app.run(`action({dataset:{action:'download-task',id:'single-post'}})`);
 assert.equal(app.calls.find(call=>call.method==='POST').body.url,'https://x.com/example/status/123','Checking one post must keep the original target');
 assert.equal(app.calls.find(call=>call.method==='POST').body.mode,'download','Checking a saved task preserves the existing download intake');
 
-app.run(`state={view:'settings',section:'updates'};api=async()=>({proxy_configured:true,default_schedule:'monthly'})`);
+app.run(`location.search='?view=settings&section=updates';state={view:'settings',section:'updates'};api=async(path)=>path==='/settings/groups/capture'?{values:{proxy_configured:true}}:{proxy_configured:true,default_schedule:'monthly'}`);
 assert.match(await app.run('renderSettings()'),/id="proxy"/);
 app.run(`api=async(path,method,body)=>{calls.push({path,method,body});return {proxy_configured:true}};route=async()=>{}`);
 app.node('proxy').value='http://proxy.example:7890';
@@ -298,14 +372,18 @@ app.node('clear-proxy').checked=false;
 app.node('default-schedule').value='monthly';
 app.run('bindSettings()');app.calls.length=0;
 await app.node('settings-form').onsubmit({preventDefault(){},submitter:{disabled:false}});
-assert.equal(app.calls.find(call=>call.method==='PUT').body.x_proxy,'http://proxy.example:7890');
+assert.equal(app.calls.find(call=>call.method==='PATCH').body.x_proxy,'http://proxy.example:7890');
 app.node('proxy').value='';app.node('clear-proxy').checked=true;app.calls.length=0;
 await app.node('settings-form').onsubmit({preventDefault(){},submitter:{disabled:false}});
-assert.equal(app.calls.find(call=>call.method==='PUT').body.clear_proxy,true);
+assert.equal(app.calls.find(call=>call.method==='PATCH').body.clear_proxy,true);
 
 const diagnostics=harness();
 const diagnosticTask={...fixture[1],user:'example',post_id:'123',url:'javascript:alert(1)'};
 diagnostics.context.diagnosticTask=diagnosticTask;
+assert.match(diagnostics.run("taskDetails({...diagnosticTask,lane:'fast'})"), /快通道/);
+assert.match(diagnostics.run("taskDetails({...diagnosticTask,lane:'slow'})"), /慢通道/);
+assert.doesNotMatch(diagnostics.run('taskDetails(diagnosticTask)'), /快通道|慢通道/);
+assert.doesNotMatch(diagnostics.run("taskCard({...diagnosticTask,lane:'fast'})"), /快通道/);
 for(const render of ['taskCard','taskDetails']){
   const html=diagnostics.run(`${render}(diagnosticTask)`);
   assert.match(html,/href="https:\/\/x\.com\/example\/status\/123"/);
@@ -325,6 +403,7 @@ unified.run(`summary={user:'example',display_name:'Example Summary',post_count:1
   normalApi=api;api=(path,method='GET',body)=>{if(path.startsWith('/posts?')){calls.push({path,method,body});return Promise.resolve({items:[],total:0,snapshot:1,bloggers:[summary],blogger_total:1});}return normalApi(path,method,body);};`);
 for(const view of ['archive','favorites','bloggers','subscriptions','tasks','settings']){
   unified.run(`state={view:'${view}',order:'timeline'};location.search='?view=${view}'`);unified.node('search').value='@example';
+  unified.node('command-scope').value='archive';unified.run('renderCommandResults()');
   await unified.node('search-form').onsubmit({preventDefault(){}});
   assert.equal(new URLSearchParams(unified.context.location.search).get('view'),null,'Every global search must open the shared archive results');
   assert.equal(new URLSearchParams(unified.context.location.search).get('q'),'@example');
@@ -335,8 +414,12 @@ for(const view of ['archive','favorites','bloggers','subscriptions','tasks','set
   assert.match(unified.node('content').innerHTML,/data-action="plan-user"/);
 }
 const searchRequests=unified.calls.filter(call=>call.path.startsWith('/posts?')).length;
+unified.run(`queuedNotices=[];window.xarchiveQueue={notifyQueued:data=>queuedNotices.push(data)};`);
+const searchLocation=unified.context.location.search;
 await unified.run(`action({dataset:{action:'download-user',user:'example'}})`);
-assert.equal(unified.calls.filter(call=>call.path.startsWith('/posts?')).length,searchRequests+1,'An update must refresh the matching author task status');
+assert.equal(unified.calls.filter(call=>call.path.startsWith('/posts?')).length,searchRequests,'An update must not reload the visible feed');
+assert.equal(unified.context.location.search,searchLocation,'An update leaves the user on the current page');
+assert.equal(unified.run('queuedNotices.length'),1,'The queue receives one notification');
 await unified.run(`action({dataset:{action:'user-tasks',user:'example'}})`);
 assert.equal(unified.run('taskQuery'),'@example');
 assert.match(unified.calls.findLast(call=>call.path.startsWith('/tasks?')).path,/q=%40example/);
@@ -358,12 +441,13 @@ assert.equal(draftSearch.node('search').value,'@draft','Background task refresh 
 
 const overview=harness();
 overview.run(`state={view:'archive',order:'timeline'};
+  window.xarchiveQueue=undefined;
   const stubApi=api;api=(path)=>path==='/stats'
     ?stubApi(path).then(data=>({...data,featured_bloggers:[{user:'nasa',display_name:'NASA'}]}))
     :stubApi(path);`);
 await overview.intervals[0]();
 assert.deepEqual(overview.calls.map(call=>call.path),['/stats'],'Periodic overview must not request full blogger summaries');
-assert.match(overview.node('side-bloggers').innerHTML,/NASA/);
+assert.equal(overview.run('overviewData.featured_bloggers[0].display_name'),'NASA');
 assert.equal(overview.node('queue-badge').textContent,1);
 
 const history=harness();
@@ -408,6 +492,7 @@ directory.run(`
 `);
 await directory.run('route()');
 assert.equal((directory.node('content').innerHTML.match(/data-plan-user=/g)||[]).length,30);
+assert.match(directory.node('content').innerHTML,/class="badge plan-enabled">已启用/);
 await directory.node('next').onclick();
 assert.equal((directory.node('content').innerHTML.match(/data-plan-user=/g)||[]).length,15);
 assert.equal(directory.run('state.plan_order'),'name');
@@ -420,9 +505,13 @@ assert.equal(directory.calls.length,2,'An explicit refresh must fetch the direct
 await directory.run("action({dataset:{action:'toggle-plan',user:'user01'}})");
 assert.equal(directory.calls.filter(call=>call.path==='/subscriptions').length,3,'Mutations refresh subscription data');
 await directory.run("navigate('bloggers',{featured:1})");
+directory.context.closeMedia=()=>{};
+await directory.run("action({dataset:{action:'user',user:'user01'}})");
+assert.equal(directory.context.location.search,'?user=user01','Directory identity opens the canonical profile route');
+await directory.run("navigate('bloggers',{featured:1})");
 await directory.node('next').onclick();
 assert.equal((directory.node('content').innerHTML.match(/class="directory-row"/g)||[]).length,15);
-assert.equal(directory.calls.filter(call=>call.path==='/bloggers?featured=true').length,1);
+assert.equal(directory.calls.filter(call=>call.path==='/bloggers?featured=true').length,2,'Paging reuses already loaded legacy rows');
 await directory.run("navigate('bloggers')");
 assert.equal(directory.calls.at(-1).path,'/bloggers','Changing a directory filter must fetch the correct list');
 

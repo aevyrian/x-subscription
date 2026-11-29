@@ -6,14 +6,21 @@
   <meta name="color-scheme" content="light dark">
   <title>拾存 · 私人归档</title>
   <link rel="icon" href="data:,">
-  <link rel="stylesheet" href="/static/style.css?v=20261129">
-  <link rel="stylesheet" href="/static/feed.css?v=20261129">
-  <link rel="stylesheet" href="/static/management.css?v=20261129">
-  <link rel="stylesheet" href="/static/viewer.css?v=20261129">
-  <script src="/static/viewer.js?v=20261129" defer></script>
-  <script src="/static/feed.js?v=20261129" defer></script>
-  <script src="/static/management.js?v=20261129" defer></script>
-  <script src="/static/app.js?v=20261129" defer></script>
+  <link rel="stylesheet" href="/static/style.css?v=20261129-x5">
+  <link rel="stylesheet" href="/static/feed.css?v=20261129-x5">
+  <link rel="stylesheet" href="/static/profile.css?v=20261129-x5">
+  <link rel="stylesheet" href="/static/management.css?v=20261129-x5">
+  <link rel="stylesheet" href="/static/queue.css?v=20261129-x5">
+  <link rel="stylesheet" href="/static/viewer.css?v=20261129-x5">
+  <link rel="stylesheet" href="/static/x-theme.css?v=20261129-x5">
+  <script src="/static/viewer.js?v=20261129-x5" defer></script>
+  <script src="/static/video_player.js?v=20261129-x5" defer></script>
+  <script src="/static/feed.js?v=20261129-x5" defer></script>
+  <script src="/static/profile.js?v=20261129-x5" defer></script>
+  <script src="/static/export_studio.js?v=20261129-x5" defer></script>
+  <script src="/static/management.js?v=20261129-x5" defer></script>
+  <script src="/static/queue.js?v=20261129-x5" defer></script>
+  <script src="/static/app.js?v=20261129-x5" defer></script>
 </head>
 <body>
   <p id="startup" class="startup loading-state" role="status">正在打开归档…</p>
@@ -31,71 +38,122 @@
     </div>
   </section>
 
-  <div id="shell" class="shell" hidden>
+  <div id="shell" class="shell x-shell" hidden>
     <a class="skip-link" href="#main-content">跳到主内容</a>
+    <aside class="x-rail">
+      <div class="x-rail-inner">
+        <a class="x-brand brand" href="/" aria-label="拾存首页"><span data-icon="x-logo"></span></a>
+        <nav aria-label="主导航">
+          <button class="x-nav-item" type="button" data-nav="archive" aria-label="首页"><span data-icon="home"></span><span class="x-nav-label">首页</span></button>
+          <button class="x-nav-item" type="button" data-nav="videos" aria-label="视频"><span data-icon="video"></span><span class="x-nav-label">视频</span></button>
+          <button class="x-nav-item" type="button" data-nav="bloggers" aria-label="博主"><span data-icon="users"></span><span class="x-nav-label">博主</span></button>
+          <button class="x-nav-item" type="button" data-nav="favorites" aria-label="书签"><span data-icon="bookmark"></span><span class="x-nav-label">书签</span></button>
+          <button class="x-nav-item" type="button" data-nav="exports" aria-label="AI 导出"><span data-icon="sparkle"></span><span class="x-nav-label">AI 导出</span></button>
+          <button class="x-nav-item" type="button" data-nav="tasks" aria-label="下载任务"><span data-icon="download"></span><span class="x-nav-label">下载任务</span><b id="rail-task-count" hidden></b></button>
+          <button class="x-nav-item" type="button" data-nav="settings" aria-label="设置"><span data-icon="settings"></span><span class="x-nav-label">设置</span></button>
+          <button id="rail-compact-search" class="x-nav-item" type="button" aria-label="搜索归档、标签或博主" aria-haspopup="dialog" aria-controls="command-dialog"><span data-icon="search"></span></button>
+        </nav>
+        <button class="primary x-add" type="button" data-action="add" aria-label="添加下载"><i data-icon="plus"></i><span>添加下载</span></button>
+        <label class="x-rail-end x-rail-theme"><span>外观</span><select id="rail-theme-mode" aria-label="外观主题"><option value="system">跟随系统</option><option value="light">浅色</option><option value="dark">纯黑</option></select></label>
+        <button id="rail-more" class="x-rail-end" type="button" data-popup-toggle="settings-menu" aria-controls="settings-menu" aria-expanded="false" aria-label="更多导航与外观"><span data-icon="comment"></span><span class="x-nav-label">拾存</span></button>
+      </div>
+    </aside>
+    <main id="main-content" class="x-main" tabindex="-1">
     <header class="masthead">
       <div class="masthead-inner">
-        <a class="brand" href="/" aria-label="拾存首页"><span class="brand-mark" aria-hidden="true"></span>拾存</a>
-        <nav aria-label="主要导航">
-          <button data-nav="archive"><span data-icon="home"></span><span>归档</span></button>
-          <button data-nav="favorites"><span data-icon="bookmark"></span><span>书签</span></button>
-          <button data-nav="bloggers"><span data-icon="users"></span><span>博主</span></button>
-          <button data-nav="subscriptions"><span data-icon="calendar"></span><span>计划</span></button>
-          <button data-nav="tasks"><span data-icon="download"></span><span>下载</span><b id="queue-badge" hidden>0</b></button>
-          <button data-nav="settings"><span data-icon="settings"></span><span>设置</span></button>
-        </nav>
+        <div class="masthead-navigation popup-anchor">
+          <button id="nav-trigger" class="nav-trigger quiet" type="button" data-popup-toggle="primary-nav" aria-controls="primary-nav" aria-expanded="false" aria-label="打开站点菜单"><span data-icon="more"></span><span id="nav-current" class="sr-only">归档</span></button>
+          <nav id="primary-nav" aria-label="主要导航">
+            <button type="button" data-nav="favorites"><span>书签</span></button>
+            <button type="button" data-nav="subscriptions"><span>订阅计划</span></button>
+            <button type="button" data-nav="exports"><span>AI 导出台</span></button>
+            <button type="button" id="menu-export-current" data-action="export-current" hidden>导出当前视图</button>
+          </nav>
+        </div>
+        <h1 id="page-title">归档首页</h1>
+        <a class="x-mobile-logo" href="/" aria-label="拾存首页"><span data-icon="x-logo"></span></a>
+        <button id="command-trigger" class="command-trigger x-when-assist-hidden" type="button" aria-label="搜索归档、标签或博主" aria-haspopup="dialog" aria-controls="command-dialog" aria-keyshortcuts="Control+K Meta+K">
+          <span data-icon="search"></span><span class="command-placeholder">搜索归档、标签或 @博主</span><kbd>Ctrl+K</kbd>
+        </button>
         <div class="masthead-actions">
-          <button id="sidebar-add" class="primary compose-button"><span data-icon="plus"></span>添加内容</button>
-          <button id="logout" class="icon-button" aria-label="退出登录" title="退出登录"><span data-icon="logout"></span></button>
+          <button id="sidebar-add" class="primary compose-button" type="button" aria-label="添加下载"><span data-icon="plus"></span><span class="compose-label">添加下载</span></button>
+          <div id="queue-anchor" class="xa-queue-anchor">
+            <button id="queue-trigger" type="button" class="masthead-download" aria-label="下载队列" aria-controls="xa-queue-drawer" aria-expanded="false"><span data-icon="download"></span><span id="queue-label">下载</span><b id="queue-badge" hidden>0</b></button>
+            <span id="queue-feedback" class="sr-only" role="status"></span>
+          </div>
+          <div class="popup-anchor">
+            <button id="settings-trigger" class="icon-button" type="button" data-popup-toggle="settings-menu" aria-label="设置菜单" title="设置菜单" aria-controls="settings-menu" aria-expanded="false"><span data-icon="settings"></span></button>
+            <div id="settings-menu" class="app-popover settings-popover" hidden>
+              <button type="button" class="home-menu-item" data-action="open-queue"><span data-icon="download"></span>下载队列</button>
+              <button type="button" class="more-menu-item" data-nav="tasks"><span data-icon="download"></span>下载中心</button>
+              <button type="button" class="more-menu-item" data-nav="subscriptions"><span data-icon="calendar"></span>订阅计划</button>
+              <button type="button" class="more-menu-item" data-nav="exports"><span data-icon="sparkle"></span>AI 导出台</button>
+              <button type="button" class="home-menu-item" id="more-export-current" data-action="export-current" hidden><span data-icon="sparkle"></span>导出当前视图</button>
+              <button type="button" data-nav="settings"><span data-icon="settings"></span>打开设置</button>
+              <button type="button" data-settings="about"><span data-icon="collection"></span>资料库与存储</button>
+              <button type="button" data-nav="tasks" class="settings-download"><span data-icon="download"></span>下载中心</button>
+              <button id="refresh" type="button"><span data-icon="refresh"></span>刷新当前页</button>
+              <label class="theme-picker" for="theme-mode"><span id="theme-icon" data-icon="monitor"></span><span>外观</span><select id="theme-mode"><option value="system">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option></select></label>
+              <button id="logout" type="button"><span data-icon="logout"></span>退出登录</button>
+            </div>
+          </div>
         </div>
       </div>
     </header>
 
     <div class="workspace">
-      <header class="topbar">
-        <div class="page-heading">
-          <div><h1 id="page-title">归档动态</h1><p id="overview" class="page-caption"></p></div>
-          <button id="refresh" class="icon-button refresh-button" aria-label="刷新当前页" title="刷新当前页"><span data-icon="refresh"></span></button>
-        </div>
-        <form id="search-form" class="search global-search" role="search">
-          <span data-icon="search"></span>
-          <label class="sr-only" for="search">搜索归档内容或博主</label>
-          <input id="search" type="search" maxlength="200" placeholder="搜索归档、标签或 @博主" autocomplete="off">
-          <button type="submit" class="search-submit">搜索</button>
-        </form>
-      </header>
-
-      <aside class="right-sidebar" aria-label="归档概览">
-        <details id="collection-panel" open>
-          <summary><span data-icon="collection"></span>归档概览<span data-icon="chevron"></span></summary>
-          <div class="rail-content">
-            <section class="side-panel stats-panel">
-              <h2><span class="rail-icon" data-icon="collection"></span>归档统计</h2>
-              <dl id="side-summary" class="stat-grid">
-                <div><dt>帖子</dt><dd>—</dd></div><div><dt>媒体</dt><dd>—</dd></div>
-                <div><dt>博主</dt><dd>—</dd></div><div><dt>订阅计划</dt><dd>—</dd></div>
-              </dl>
-            </section>
-            <section class="side-panel featured-panel">
-              <div class="side-heading"><h2><span class="rail-icon" data-icon="star"></span>精选博主</h2><button data-action="pick-featured" class="text-button">查看全部<span data-icon="chevron"></span></button></div>
-              <div id="side-bloggers"><p class="muted small">正在读取…</p></div>
-            </section>
-          </div>
-        </details>
-      </aside>
-
-      <main id="main-content" tabindex="-1">
+        <div id="route-context" class="route-context" hidden></div>
         <section id="archive-filters" class="filters" aria-label="归档筛选" hidden>
-          <div class="feed-toolbar">
-            <div class="feed-tabs" role="group" aria-label="媒体筛选">
-              <button data-kind="" class="active">全部</button><button data-kind="image">图片</button><button data-kind="video">视频</button>
-            </div>
-            <div class="feed-tools">
-              <select id="feed-order" aria-label="信息流排序"><option value="random">随机浏览</option><option value="timeline">最新发布</option><option value="oldest">最早发布</option></select>
-              <button id="shuffle-feed" class="quiet" title="重新随机排列" aria-label="重新随机排列"><span data-icon="shuffle"></span><span>换一批</span></button>
+          <div class="archive-controls">
+            <nav id="archive-tabs" class="feed-tabs" aria-label="归档内容">
+              <button type="button" data-archive-view="archive" aria-current="page">全部推文</button>
+              <button type="button" data-archive-view="videos">仅视频</button>
+              <button type="button" data-archive-view="images">图片墙</button>
+              <button type="button" data-archive-view="long_quote">长文与引用</button>
+            </nav>
+            <div class="feed-toolbar" id="feed-toolbar">
+              <button id="filter-trigger" type="button" data-popup-toggle="advanced-filters" aria-controls="advanced-filters" aria-expanded="false" aria-label="筛选" title="筛选"><span data-icon="sliders"></span><b id="filter-count" hidden></b></button>
+              <div class="filter-shade" data-popup-dismiss="advanced-filters" hidden></div>
+              <div class="app-popover advanced-filters" id="advanced-filters" role="region" aria-labelledby="filter-heading" hidden>
+                <form id="advanced-filter-form" class="advanced-filter-form">
+                  <div class="filter-heading"><h2 id="filter-heading">进阶筛选</h2><button type="button" data-popup-dismiss="advanced-filters" class="icon-button" aria-label="关闭筛选"><span data-icon="close"></span></button></div>
+                  <div class="filter-browse-options">
+                    <label for="feed-order">排序</label>
+                    <div class="filter-browse-tools">
+                      <select id="feed-order" aria-label="信息流排序"><option value="random">随机</option><option value="timeline">最新</option><option value="oldest">最早</option></select>
+                      <button id="shuffle-feed" class="quiet" type="button" title="换一批" aria-label="重新随机排列"><span data-icon="shuffle"></span><span class="shuffle-label">换一批</span></button>
+                    </div>
+                    <div class="feed-view-toggle" role="group" aria-label="归档视图">
+                      <button type="button" data-action="feed-view" data-feed-view="stream" aria-pressed="true" aria-label="信息流" title="信息流"><span data-icon="list"></span></button>
+                      <button type="button" data-action="feed-view" data-feed-view="gallery" aria-pressed="false" aria-label="画廊墙" title="画廊墙"><span data-icon="grid"></span></button>
+                    </div>
+                  </div>
+                  <label id="feed-kind-label">媒体类型<select id="feed-kind"><option value="">全部</option><option value="image">图片</option><option value="video">视频</option><option value="text">纯文字</option></select></label>
+                  <label id="feed-replies-label" class="note-filter" hidden><input id="feed-include-replies" type="checkbox">含回复</label>
+                  <label>合集<select id="feed-collection"><option value="">全部合集</option></select><span id="feed-collection-status" class="muted small" role="status"></span></label>
+                  <label>多标签匹配<select id="feed-tags-mode"><option value="any">任一标签</option><option value="all">全部标签</option></select></label>
+                  <fieldset>
+                    <legend>发布日期</legend>
+                    <label>从<input id="feed-date-from" type="date"></label>
+                    <label>到<input id="feed-date-to" type="date"></label>
+                  </fieldset>
+                  <label class="note-filter"><input id="feed-has-note" type="checkbox">仅看有备注</label>
+                  <section class="filter-tag-section" aria-label="私人标签">
+                    <label for="feed-tag-search">私人标签</label>
+                    <input id="feed-tag-search" type="search" maxlength="200" placeholder="搜索私人标签" autocomplete="off">
+                    <div id="feed-tag-options" role="group" aria-label="选择私人标签"></div>
+                    <p id="feed-tag-status" class="muted small" role="status"></p>
+                  </section>
+                  <div id="feed-load-preferences" class="filter-preferences">
+                    <label for="feed-load-mode">浏览方式</label><select id="feed-load-mode"><option value="infinite">无限滚动</option><option value="pages">分页跳页</option></select>
+                  </div>
+                  <p id="feed-filter-error" class="error small" role="alert"></p>
+                  <div class="filter-footer"><button type="button" id="reset-filter-draft" class="text-button">重置筛选</button><button type="submit" class="primary">应用</button></div>
+                </form>
+              </div>
             </div>
           </div>
-          <div class="applied-filters"><span id="filter-context" class="filter-context" hidden></span><button id="clear-filters" class="filter-reset" hidden>清除筛选</button></div>
+          <div class="applied-filters" id="applied-filters" hidden><div id="filter-context" class="filter-context"></div><button id="clear-filters" class="filter-reset" type="button">清除筛选</button></div>
         </section>
 
         <section id="task-controls" class="task-controls" aria-label="任务管理" hidden>
@@ -118,13 +176,57 @@
         </section>
 
         <section id="content" aria-live="polite"></section>
+        <section id="view-exports" hidden><div id="exports-studio-root"></div></section>
+        <div id="feed-sentinel" class="feed-sentinel" hidden>
+          <p id="feed-status" role="status"></p>
+          <button class="quiet" data-action="feed-more" id="feed-load-more" hidden>加载更多</button>
+        </div>
         <div id="pagination" class="pagination" aria-label="分页" hidden>
           <button id="previous">上一页</button><span id="page-number"></span><button id="next">下一页</button>
+          <form id="feed-page-form" hidden>
+            <label class="sr-only" for="feed-page-input">前往页码</label><input id="feed-page-input" type="number" min="1" required placeholder="页码"><button type="submit">前往</button>
+          </form>
         </div>
-      </main>
     </div>
+    </main>
+    <aside class="x-assist" aria-label="归档快捷工具">
+      <div class="x-assist-inner">
+        <button id="rail-command-trigger" type="button" class="x-search" aria-haspopup="dialog" aria-controls="command-dialog" aria-keyshortcuts="Control+K Meta+K"><span data-icon="search"></span><span>搜推文 / @博主 / #标签</span><kbd>Ctrl K</kbd></button>
+        <section class="x-assist-section"><h2>下载与同步</h2><div id="rail-tasks-slot"><p class="muted">正在读取任务状态…</p></div><button type="button" class="x-assist-link" data-action="all-tasks">查看全部任务</button></section>
+        <section class="x-assist-section"><h2>星标博主</h2><div id="rail-featured"><p class="muted">正在读取星标博主…</p></div><button type="button" class="x-assist-link" data-action="pick-featured">查看星标博主</button></section>
+        <section id="rail-export-card" class="x-assist-section">
+          <h2>快捷 AI 导出</h2>
+          <p class="as-desc">将当前筛选送入导出台，保留原文、时间和出处。</p>
+          <button id="rail-export-current" type="button" class="x-assist-link" data-action="export-current">导出当前视图<span data-icon="chevron"></span></button>
+        </section>
+      </div>
+    </aside>
+    <nav id="mobile-nav" class="x-bottom-nav" aria-label="底部主导航">
+      <button type="button" data-nav="archive" aria-label="首页"><span data-icon="home"></span></button>
+      <button type="button" data-nav="videos" aria-label="视频"><span data-icon="video"></span></button>
+      <button type="button" data-nav="bloggers" aria-label="博主"><span data-icon="users"></span></button>
+      <button type="button" data-nav="favorites" aria-label="书签"><span data-icon="bookmark"></span></button>
+      <button id="mobile-more" type="button" aria-label="更多导航" data-popup-toggle="settings-menu" aria-controls="settings-menu" aria-expanded="false"><span data-icon="more"></span><b id="mobile-task-count" hidden></b></button>
+    </nav>
+    <button id="feed-top" class="back-top" type="button" data-action="feed-top" title="回到顶部" aria-label="回到顶部" hidden><span data-icon="up"></span></button>
   </div>
 
+  <dialog id="command-dialog" class="command-dialog" aria-labelledby="command-title">
+    <h2 id="command-title" class="sr-only">全局搜索和快速跳转</h2>
+    <form id="search-form" class="search command-input" role="search">
+      <span data-icon="search"></span>
+      <label class="sr-only" for="search">搜索归档、标签或博主</label>
+      <input id="search" type="text" inputmode="search" enterkeyhint="search" role="combobox" aria-controls="command-results" aria-expanded="true" aria-autocomplete="list" maxlength="200" placeholder="搜索归档、标签或 @博主" autocomplete="off" autofocus>
+      <button id="command-close" class="icon-button" type="button" aria-label="关闭搜索" title="关闭搜索"><span data-icon="close"></span></button>
+    </form>
+    <div class="command-scope-bar">
+      <label for="command-scope"><span class="sr-only">搜索范围</span><select id="command-scope"><option value="archive">搜索全库</option><option value="favorites" hidden>仅搜当前书签</option><option value="blogger" hidden>仅搜当前博主</option></select></label>
+      <span class="command-hint">↑ ↓ 选择 <kbd>Enter</kbd> 打开 <kbd>Esc</kbd> 关闭</span>
+    </div>
+    <p id="command-status" class="sr-only" role="status"></p>
+    <p id="command-lookup-note" class="command-lookup-note muted small" aria-hidden="true" hidden></p>
+    <div id="command-results" class="command-results" role="listbox" aria-label="搜索建议"></div>
+  </dialog>
   <dialog id="add-dialog" aria-labelledby="add-title">
     <form id="intake-form">
       <div class="dialog-heading"><h2 id="add-title">添加内容</h2><button type="button" data-close="add-dialog" class="icon-button" aria-label="关闭"><span data-icon="close"></span></button></div>
@@ -139,6 +241,10 @@
     <div class="dialog-heading"><h2 id="share-title">分享帖子</h2><button class="icon-button" data-close="share-dialog" aria-label="关闭分享"><span data-icon="close"></span></button></div>
     <div id="share-content"></div>
   </dialog>
+  <dialog id="post-actions-dialog" class="post-actions-dialog" aria-labelledby="post-actions-title">
+    <div class="dialog-heading"><h2 id="post-actions-title">帖子操作</h2><button type="button" class="icon-button" data-close="post-actions-dialog" aria-label="关闭帖子操作"><span data-icon="close"></span></button></div>
+    <div id="post-actions-content"></div>
+  </dialog>
   <dialog id="edit-dialog" aria-labelledby="edit-title">
     <form id="edit-form"><div class="dialog-heading"><h2 id="edit-title">编辑</h2><button type="button" data-close="edit-dialog" class="icon-button" aria-label="关闭"><span data-icon="close"></span></button></div>
       <div id="edit-fields"></div><button type="submit" class="primary dialog-submit">保存</button>
@@ -147,6 +253,14 @@
   <dialog id="task-dialog" class="task-dialog" aria-labelledby="task-dialog-title">
     <div class="dialog-heading"><h2 id="task-dialog-title">任务详情</h2><button class="icon-button" data-close="task-dialog" aria-label="关闭任务详情"><span data-icon="close"></span></button></div>
     <div id="task-dialog-content"></div>
+  </dialog>
+  <dialog id="delete-post-dialog" class="delete-post-dialog" aria-labelledby="delete-post-title" aria-describedby="delete-post-description">
+    <form id="delete-post-form">
+      <div class="dialog-heading"><h2 id="delete-post-title">删除归档帖子</h2></div>
+      <p id="delete-post-target"></p>
+      <p id="delete-post-description" class="muted">将删除归档记录和本地新下载媒体，只读旧媒体文件不会被删除。若该博主有相关下载任务，系统会先取消冲突任务（保留任务记录）。若任务尚未停止，请稍后重试。</p>
+      <div class="delete-post-actions"><button id="delete-post-cancel" type="button" data-close="delete-post-dialog" autofocus>取消</button><button type="submit" class="danger-button">删除帖子</button></div>
+    </form>
   </dialog>
   <div id="toast" class="toast" role="status" hidden></div>
 </body>

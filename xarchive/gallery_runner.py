@@ -3,30 +3,55 @@ import json
 import logging
 import math
 import sys
+import tempfile
 import time
 from contextlib import contextmanager
 from email.utils import parsedate_to_datetime
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from gallery_dl import main, postprocessor, config, extractor, job
+from gallery_dl import main, postprocessor, config, extractor, job, path as gallery_path
+from gallery_dl.extractor.twitter import TwitterExtractor
 from gallery_dl.postprocessor.metadata import MetadataPP
 
-from .library import file_has_data, safe_file
+from .engine import UnsafeWritePath, WritePathGuard
+from .library import file_has_data, has_body_continuation, safe_file
+from .profile_ledger import classify_post_metadata
 
 
 class AtomicMetadataPP(MetadataPP):
+    def __init__(self, job, options):
+        self.check_write_path = job.check_write_path
+        super().__init__(job, options)
+
     @contextmanager
     def open(self, path):
         pending = path + '.part'
+        self.check_write_path(path)
+        self.check_write_path(pending, write_file=True)
+        parent = Path(path).parent
+        self.check_write_path(parent)
+        opened = False
         try:
+            parent.mkdir(parents=True, exist_ok=True)
+            self.check_write_path(path)
+            self.check_write_path(pending, write_file=True)
             with super().open(pending) as stream:
+                opened = True
                 yield stream
                 stream.flush()
                 os.fsync(stream.fileno())
+            self.check_write_path(pending, write_file=True)
+            self.check_write_path(path)
             os.replace(pending, path)
+            opened = False
+        except FileNotFoundError:
+            # Do not let MetadataPP fall back to its own unguarded mkdir.
+            raise SmartStop('unsafe_path') from None
         finally:
-            Path(pending).unlink(missing_ok=True)
+            if opened:
+                self.check_write_path(pending)
+                Path(pending).unlink(missing_ok=True)
 
 
 def retry_delay(headers, now=None):
@@ -47,6 +72,29 @@ def retry_delay(headers, now=None):
         pass
     values = [value for value in values if math.isfinite(value) and value > 0]
     return max(1, math.ceil(max(values))) if values else 900
+
+
+def limit_scope(response, url=''):
+    host = urlsplit(url).hostname
+    if host in ('pbs.twimg.com', 'video.twimg.com'):
+        return 'task'
+    # Without an explicit account scope, pause the pool rather than assume another account is unaffected.
+    scope = response.headers.get('x-rate-limit-scope') or response.headers.get('X-Rate-Limit-Scope', '')
+    return 'account' if scope.lower() in ('account', 'user') else 'shared'
+
+
+def checked_response(response, url, limited, emit):
+    if response.status_code == 429:
+        limited(response, limit_scope(response, url))
+    if response.status_code in (401, 403):
+        parsed = urlsplit(url)
+        api = (parsed.hostname in ('api.x.com', 'api.twitter.com') or
+               parsed.hostname in ('x.com', 'twitter.com', 'www.x.com', 'www.twitter.com') and
+               parsed.path.startswith('/i/api/'))
+        if api:
+            emit({'type': 'auth_failure', 'status': response.status_code})
+            raise SmartStop('auth_failure')
+    return response
 
 
 def tweet_media(tweet):
@@ -87,25 +135,188 @@ class SmartStop(BaseException):
 
 
 class VerifiedDownloadJob(job.DownloadJob):
+    def run(self):
+        extr = self.extractor
+        if not isinstance(extr, TwitterExtractor):
+            return super().run()
+        transform = extr._transform_tweet
+
+        def archive_metadata(tweet):
+            metadata = transform(tweet)
+            profile = classify_post_metadata(tweet)
+            if profile['quote_ref']:
+                metadata['quoted_tweet'] = profile['quote_ref']
+            if profile['is_long']:
+                metadata['is_long'] = True
+            legacy = tweet.get('legacy', tweet)
+            raw_body = legacy.get('full_text') or legacy.get('text') or ''
+            if (profile['body_completeness'] == 'truncated'
+                    or ('note_tweet' not in tweet and has_body_continuation(raw_body))):
+                metadata['truncated'] = True
+            return metadata
+
+        extr._transform_tweet = archive_metadata
+        try:
+            return super().run()
+        finally:
+            extr._transform_tweet = transform
+
+    def check_write_path(self, path, *, write_file=False):
+        try:
+            return self.write_guard.check(path, write_file=write_file)
+        except UnsafeWritePath:
+            raise SmartStop('unsafe_path') from None
+
     def initialize(self, keywords=None):
+        store = getattr(getattr(self, 'owner', None), 'store', None)
+        storage = self.extractor.config('xarchive-storage')
+        if store is not None:
+            storage = {'root': store.root, 'downloads': store.downloads, 'legacy': store.legacy}
+        elif storage is None:
+            base = Path(self.extractor.config('base-directory'))
+            storage = {'root': base.parent, 'downloads': base, 'legacy': os.environ.get('XARCHIVE_LEGACY_MEDIA')}
+        self.storage = storage
+        try:
+            self.write_guard = WritePathGuard(storage['downloads'], storage['legacy'])
+            if archive := self.extractor.config('archive'):
+                WritePathGuard(Path(storage['root']) / 'config', storage['legacy']).check_sqlite(archive)
+        except UnsafeWritePath:
+            raise SmartStop('unsafe_path') from None
+
+        def checked_directory(pathfmt):
+            # The display path still contains '..' if gallery-dl normalized its extended Windows path.
+            self.check_write_path(pathfmt.directory)
+            self.check_write_path(pathfmt.realdirectory)
+
+        if keywords is not None:
+            # gallery-dl opens its writable archive while initializing the job.
+            preview = gallery_path.PathFormat(self.extractor)
+            preview.set_directory(keywords)
+            checked_directory(preview)
         super().initialize(keywords)
-        # Let gallery-dl replace empty files through its normal temporary-file flow.
         pathfmt = self.pathfmt
+
+        def guard_before(method, *paths):
+            def guarded(*args, **kwargs):
+                for name, write_file in paths:
+                    if value := getattr(pathfmt, name):
+                        self.check_write_path(value, write_file=write_file)
+                return method(*args, **kwargs)
+            return guarded
+
+        def guard_after(method, validate):
+            def guarded(*args, **kwargs):
+                result = method(*args, **kwargs)
+                validate()
+                return result
+            return guarded
+
+        if keywords is not None:
+            checked_directory(pathfmt)
+        pathfmt.set_directory = guard_after(pathfmt.set_directory, lambda: checked_directory(pathfmt))
+        pathfmt.build_path = guard_after(pathfmt.build_path, lambda: self.check_write_path(pathfmt.realpath))
+        pathfmt.part_enable = guard_after(pathfmt.part_enable,
+                                         lambda: self.check_write_path(pathfmt.temppath, write_file=True))
+        pathfmt.open = guard_before(pathfmt.open, ('realdirectory', False), ('realpath', False), ('temppath', True))
+        pathfmt.finalize = guard_before(pathfmt.finalize, ('realdirectory', False), ('realpath', True), ('temppath', True))
+        set_mtime = pathfmt.set_mtime
+
+        def checked_mtime(path=None):
+            if pathfmt.kwdict.get('_mtime_meta') or pathfmt.kwdict.get('_mtime_http'):
+                self.check_write_path(path if path is not None else pathfmt.realpath, write_file=True)
+            return set_mtime(path)
+
+        pathfmt.set_mtime = checked_mtime
+
+        # Let gallery-dl replace empty files through its normal temporary-file flow.
         check_file = pathfmt.check_file
         pathfmt.check_file = lambda: file_has_data(Path(pathfmt.realpath)) and check_file()
 
-    def handle_url(self, url, keywords):
+    def archive_store(self):
         from .store import Store
 
-        target = Path(self.pathfmt.realdirectory) / self.pathfmt.build_filename(keywords)
-        if file_has_data(target):
-            return super().handle_url(url, keywords)
         store = getattr(getattr(self, 'owner', None), 'store', None)
         if store is None:
             store = getattr(self, '_archive_store', None)
             if store is None:
-                base = self.extractor.config('base-directory')
-                store = self._archive_store = Store(Path(base).parent)
+                state_dir = Path(self.storage['root']) / 'config'
+                try:
+                    self.write_guard.check(self.write_guard.root)
+                    WritePathGuard(state_dir.parent / 'downloads', self.storage['legacy'])
+                    WritePathGuard(state_dir, self.storage['legacy']).check_sqlite(state_dir / 'archive.sqlite3')
+                except UnsafeWritePath:
+                    raise SmartStop('unsafe_path') from None
+                store = self._archive_store = Store(self.storage['root'])
+                store.downloads = self.write_guard.root
+                store.legacy = self.write_guard.legacy
+        return store
+
+    def repair_media(self, url, keywords, target):
+        from .media_assets import file_signature
+        from .media_maintenance import _direct_path
+
+        store, pathfmt = self.archive_store(), self.pathfmt
+        original = pathfmt.check_file, pathfmt.part_enable, pathfmt.finalize, self.archive
+        pending = None
+
+        def controlled(path):
+            path = self.check_write_path(path)
+            relative = path.relative_to(store.downloads).as_posix()
+            if _direct_path(store, relative, allow_missing=True) is None:
+                raise SmartStop('unsafe_path')
+            return relative
+
+        def check_file():
+            path = Path(pathfmt.realpath)
+            relative = controlled(path)
+            if not file_has_data(path):
+                return False
+            rows = store.query('SELECT health,file_sig FROM media WHERE path=? AND post_id=?',
+                               (relative, str(keywords.get('tweet_id', ''))))
+            return not (rows and rows[0]['health'] == 'corrupt' and
+                        (not rows[0]['file_sig'] or rows[0]['file_sig'] == file_signature(path)))
+
+        def enable_part(_directory=None):
+            nonlocal pending
+            if pending is None:
+                controlled(target)
+                parent = target.parent
+                self.check_write_path(parent)
+                parent.mkdir(parents=True, exist_ok=True)
+                self.check_write_path(parent)
+                fd, name = tempfile.mkstemp(prefix='.repair-', suffix='.part', dir=parent)
+                os.close(fd)
+                pending = Path(name)
+            pathfmt.temppath, pathfmt.part = str(pending), True
+
+        def publish():
+            destination = Path(pathfmt.realpath)
+            controlled(destination)
+            if (pending is None or self.check_write_path(pending, write_file=True).parent !=
+                    self.check_write_path(destination).parent or
+                    pathfmt.delete or not file_has_data(pending)):
+                raise SmartStop('error')
+            pathfmt.set_mtime(pending)
+            os.replace(pending, destination)
+            pathfmt.part = False
+
+        try:
+            pathfmt.check_file, pathfmt.part_enable, pathfmt.finalize, self.archive = check_file, enable_part, publish, None
+            return super().handle_url(url, keywords)
+        finally:
+            pathfmt.check_file, pathfmt.part_enable, pathfmt.finalize, self.archive = original
+            if pending is not None:
+                self.check_write_path(pending)
+                pending.unlink(missing_ok=True)
+
+    def handle_url(self, url, keywords):
+        target = Path(self.pathfmt.realdirectory) / self.pathfmt.build_filename(keywords)
+        self.check_write_path(target)
+        if self.extractor.config('xarchive-repair', False):
+            return self.repair_media(url, keywords, target)
+        if file_has_data(target):
+            return super().handle_url(url, keywords)
+        store = self.archive_store()
         tweet_id, num = str(keywords.get('tweet_id', '')), str(keywords.get('num', ''))
         if tweet_id.isdigit() and num.isdigit():
             for row in store.query("SELECT path,size FROM media WHERE post_id=? AND path LIKE '@legacy/%'", (tweet_id,)):
@@ -261,7 +472,7 @@ class SmartRunner:
             raise SmartStop('error')
 
     def make_extractor(self, mode, cursor=None, post_id=None):
-        suffix = '/status/' + post_id if post_id else '/media' if mode == 'media' else '/tweets'
+        suffix = '/status/' + post_id if post_id else {'media': '/media', 'replies': '/with_replies'}.get(mode, '/tweets')
         extr = extractor.find('https://x.com/' + self.task['user'] + suffix)
         original_config = extr.config
         def options(key, default=None):
@@ -275,13 +486,9 @@ class SmartRunner:
         request = extr.session.request
         def checked_request(method, url, *args, **kwargs):
             response = request(method, url, *args, **kwargs)
-            if response.status_code == 429:
-                parsed = urlsplit(url)
-                scope = 'task' if parsed.hostname in ('pbs.twimg.com', 'video.twimg.com') else 'shared'
-                self.limited(response, scope)
-            return response
+            return checked_response(response, url, self.limited, self.emit)
         extr.session.request = checked_request
-        extr.api._handle_ratelimit = lambda response: self.limited(response)
+        extr.api._handle_ratelimit = lambda response: self.limited(response, limit_scope(response, getattr(response, 'url', '')))
         update_cursor = extr._update_cursor
         def checkpoint(value):
             result = update_cursor(value)
@@ -427,7 +634,8 @@ class SmartRunner:
                 # A recovered task may only need the parent process to index files already saved.
                 return
         self.processed = 0
-        mode = 'media' if kind == 'history' and mode == 'media' else 'full'
+        if kind != 'profile_backfill':
+            mode = 'media' if kind == 'history' and mode == 'media' else 'full'
         extr = self.make_extractor(mode, self.task.get('cursor'))
         tweets = extr.tweets()
         self.download(extr, self.stream(tweets, mode == 'media'))
@@ -436,11 +644,15 @@ class SmartRunner:
 
     def run(self):
         try:
+            WritePathGuard(self.store.downloads, self.store.legacy).check(self.store.downloads / self.task['user'])
             self.work()
+        except UnsafeWritePath:
+            self.emit({'type': 'unsafe_path'})
+            return 1
         except SmartStop as stop:
-            if stop.outcome != 'rate_limit':
+            if stop.outcome not in ('rate_limit', 'auth_failure'):
                 self.emit({'type': stop.outcome})
-            return 1 if stop.outcome == 'error' else 0
+            return 1 if stop.outcome in ('error', 'unsafe_path') else 0
         except Exception:
             self.emit({'type': 'error'})
             return 1
@@ -454,9 +666,21 @@ def smart_main(filename):
     with open(filename, encoding='utf-8') as stream:
         settings = json.load(stream)
     context = settings.pop('_xarchive')
+    root = Path(context['root']).resolve()
+    storage = settings['extractor'].get('xarchive-storage', {})
+    legacy = storage.get('legacy', os.environ.get('XARCHIVE_LEGACY_MEDIA'))
+    downloads = Path(storage.get('downloads', root / 'downloads'))
+    try:
+        WritePathGuard(root / 'downloads', legacy)
+        WritePathGuard(downloads, legacy)
+        WritePathGuard(root / 'config', legacy).check_sqlite(root / 'config' / 'archive.sqlite3')
+    except UnsafeWritePath:
+        print('XARCHIVE_EVENT {"type":"unsafe_path"}', flush=True)
+        return 1
     config.clear()
     config.load((filename,), strict=True)
-    store = Store(context['root'])
+    store = Store(root)
+    store.downloads, store.legacy = downloads, Path(legacy).resolve() if legacy else None
     rows = store.query('SELECT * FROM tasks WHERE id=? AND generation=? AND status=\'running\'',
                        (context['task_id'], context['generation']))
     if not rows:
@@ -469,23 +693,23 @@ def legacy_main():
     from gallery_dl.extractor.twitter import TwitterAPI
     from requests import Session
     request, handle_limit, download_job = Session.request, TwitterAPI._handle_ratelimit, job.DownloadJob
+    def emit(event):
+        print('XARCHIVE_EVENT ' + json.dumps(event), flush=True)
     def limited(response, scope='shared'):
-        print('XARCHIVE_EVENT ' + json.dumps({'type': 'rate_limit', 'scope': scope,
-                                            'retry_after': retry_delay(response.headers)}), flush=True)
+        emit({'type': 'rate_limit', 'scope': scope, 'retry_after': retry_delay(response.headers)})
         raise SmartStop('rate_limit')
     def checked_request(session, method, url, *args, **kwargs):
         response = request(session, method, url, *args, **kwargs)
-        if response.status_code == 429:
-            host = urlsplit(url).hostname
-            limited(response, 'task' if host in ('pbs.twimg.com', 'video.twimg.com') else 'shared')
-        return response
+        return checked_response(response, url, limited, emit)
     Session.request = checked_request
-    TwitterAPI._handle_ratelimit = lambda api, response: limited(response)
+    TwitterAPI._handle_ratelimit = lambda api, response: limited(response, limit_scope(response, getattr(response, 'url', '')))
     job.DownloadJob = VerifiedDownloadJob
     try:
         return main()
     except SmartStop as stop:
-        return 1 if stop.outcome == 'error' else 0
+        if stop.outcome == 'unsafe_path':
+            emit({'type': 'unsafe_path'})
+        return 1 if stop.outcome in ('error', 'unsafe_path') else 0
     finally:
         Session.request, TwitterAPI._handle_ratelimit = request, handle_limit
         job.DownloadJob = download_job

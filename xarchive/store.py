@@ -11,12 +11,42 @@ from contextlib import contextmanager
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from .profile_ledger import ensure_profile_schema, record_coverage
+
 RESERVED = set('home explore search settings i notifications messages compose intent login logout signup tos privacy jobs about download'.split())
 ACTIVE = ('queued', 'running', 'retry')
 SCHEDULES = ('once', 'daily', 'three_days', 'weekly', 'monthly', 'quarterly', 'yearly')
 LOCAL_TIME = timezone(timedelta(hours=8))
 TASK_FILTERS = {'all': (), 'active': ACTIVE, 'attention': ('failed', 'retry', 'awaiting_confirmation'),
                 'done': ('succeeded',), 'confirmation': ('awaiting_confirmation',)}
+TASK_LIST_SELECT = 'SELECT t.*,(SELECT COUNT(*) FROM posts p WHERE p.user=t.user) archive_posts FROM tasks t'
+RANDOM_KEY = 'MAX(1, random() & 9223372036854775807)'
+SEARCH_COLUMNS = ('content', 'display_name', 'user', 'tags', 'note')
+FTS_TRIGGERS = ('posts_fts_insert', 'posts_fts_update', 'posts_fts_delete')
+FAST_TASK_SQL = """source!='scheduled' AND (task_kind IN ('single','incremental')
+                    OR (task_kind='legacy' AND post_id IS NOT NULL))"""
+PROFILE_CHANNELS = {'posts': ('full', 'tweets'), 'media': ('media', 'media'),
+                    'replies': ('replies', 'with_replies')}
+
+
+def task_lane(task):
+    task = dict(task)
+    kind = task.get('task_kind', 'legacy')
+    return 'fast' if task.get('source') != 'scheduled' and (
+        kind in ('single', 'incremental') or kind == 'legacy' and task.get('post_id') is not None) else 'slow'
+
+
+def _public_task_fields(task):
+    item = dict(task)
+    item.pop('_credentials', None)
+    item['lane'] = task_lane(item)
+    return item
+
+
+def public_task(task):
+    from .task_contracts import enrich_task_dto
+
+    return enrich_task_dto(task)
 
 
 def in_update_window(timestamp):
@@ -116,10 +146,21 @@ class Store:
         self.root = Path(root).resolve()
         self.config = self.root / 'config'
         self.downloads = self.root / 'downloads'
-        self.legacy = Path(os.environ['XARCHIVE_LEGACY_MEDIA']).resolve() if os.environ.get('XARCHIVE_LEGACY_MEDIA') else None
+        self.path = self.config / 'archive.sqlite3'
+        self.legacy = None
+        if legacy := os.environ.get('XARCHIVE_LEGACY_MEDIA'):
+            from .engine import UnsafeWritePath, WritePathGuard, _absolute_path, _real_path
+
+            try:
+                self.legacy = Path(legacy).resolve()
+                config = _real_path(_absolute_path(self.config))
+                downloads = _real_path(_absolute_path(self.downloads))
+                WritePathGuard(downloads, self.legacy)
+                WritePathGuard(config, self.legacy).check_sqlite(config / self.path.name)
+            except (UnsafeWritePath, OSError, RuntimeError, ValueError):
+                raise ValueError('拒绝启动：写入路径与只读旧库重叠或无法安全写入') from None
         for p in (self.config, self.downloads):
             p.mkdir(parents=True, exist_ok=True)
-        self.path = self.config / 'archive.sqlite3'
         with self.connect() as db:
             db.execute('PRAGMA journal_mode=WAL')
             db.executescript('''
@@ -178,9 +219,17 @@ class Store:
                 ('media_posts', 'INTEGER NOT NULL DEFAULT 0'), ('media_complete', 'INTEGER NOT NULL DEFAULT 0'),
                 ('probe_complete', 'INTEGER NOT NULL DEFAULT 0'), ('cursor', 'TEXT'), ('since_id', 'TEXT'),
                 ('cooldown_scope', "TEXT NOT NULL DEFAULT ''"), ('cooldown_reason', "TEXT NOT NULL DEFAULT ''"),
-                ('cooldown_until', 'REAL NOT NULL DEFAULT 0')):
+                ('cooldown_until', 'REAL NOT NULL DEFAULT 0'), ('account_id', 'TEXT'), ('repair_result', 'TEXT')):
                 if name not in task_columns:
                     db.execute(f'ALTER TABLE tasks ADD COLUMN {name} {declaration}')
+            if 'account_id' not in task_columns:
+                db.execute("""UPDATE tasks SET account_id='primary' WHERE status IN ('running','retry','awaiting_confirmation')
+                              OR (status='queued' AND started IS NOT NULL)""")
+            from . import accounts, media_assets, media_maintenance
+            media_assets.init_schema(db)
+            media_maintenance.init_schema(db)
+            accounts.init_schema(db)
+            ensure_profile_schema(db)
             if 'task_kind' not in task_columns:
                 db.execute('DROP INDEX tasks_active')
                 db.execute("""CREATE UNIQUE INDEX tasks_active ON tasks(url,task_kind)
@@ -190,6 +239,35 @@ class Store:
                 task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
                 tweet_id TEXT NOT NULL, payload TEXT NOT NULL, has_media INTEGER NOT NULL,
                 completed INTEGER NOT NULL DEFAULT 0, UNIQUE(task_id,tweet_id))''')
+            for index in (
+                'posts_timeline ON posts(length(id),id,added)',
+                'posts_user_timeline ON posts(user,length(id),id,favorite)',
+                'posts_favorite_timeline ON posts(length(id),id,added) WHERE favorite=1',
+                'posts_historical_names ON posts(display_name,user)',
+                'posts_added ON posts(added)',
+                'posts_date ON posts(substr(posted_at,1,10))',
+                'media_post_valid ON media(post_id,kind,size) WHERE size>0',
+                'tasks_created ON tasks(created DESC,id DESC)',
+                'tasks_status_created ON tasks(status,created DESC,id DESC)',
+                'tasks_user_created ON tasks(user,created DESC,id DESC)',
+                'tasks_user_status ON tasks(user,status,created DESC,id DESC)',
+                'tasks_post_active ON tasks(post_id,status,created) WHERE post_id IS NOT NULL',
+                'subscriptions_due ON subscriptions(enabled,next_run,user)',
+            ):
+                db.execute('CREATE INDEX IF NOT EXISTS ' + index)
+            if 'rand_key' not in {r['name'] for r in db.execute('PRAGMA table_info(posts)')}:
+                db.execute('ALTER TABLE posts ADD COLUMN rand_key INTEGER NOT NULL DEFAULT 0')
+                db.execute('UPDATE posts SET rand_key=' + RANDOM_KEY)
+            db.execute(f'''CREATE TRIGGER IF NOT EXISTS posts_random_insert AFTER INSERT ON posts
+                           WHEN new.rand_key=0 BEGIN
+                               UPDATE posts SET rand_key={RANDOM_KEY} WHERE rowid=new.rowid;
+                           END''')
+            for index in ('posts_random ON posts(rand_key,id,added)',
+                          'posts_user_random ON posts(user,rand_key,id,added)',
+                          'posts_favorite_random ON posts(rand_key,id,added) WHERE favorite=1',
+                          'posts_user_favorite_random ON posts(user,rand_key,id,added) WHERE favorite=1'):
+                db.execute('CREATE INDEX IF NOT EXISTS ' + index)
+            self.fts_enabled = self._init_search(db)
             blogger_columns = {r['name'] for r in db.execute('PRAGMA table_info(bloggers)')}
             for name, declaration in (('avatar_url', "TEXT NOT NULL DEFAULT ''"), ('featured', 'INTEGER NOT NULL DEFAULT 0')):
                 if name not in blogger_columns:
@@ -215,12 +293,45 @@ class Store:
                 db.execute("INSERT INTO settings VALUES ('default_schedule','\"quarterly\"') ON CONFLICT(key) DO UPDATE SET value=excluded.value")
                 db.execute("INSERT INTO settings VALUES ('quarterly_schedule_v1','true')")
 
+    @staticmethod
+    def _init_search(db):
+        try:
+            db.execute('CREATE VIRTUAL TABLE temp.trigram_probe USING fts5(value, tokenize=trigram)')
+        except sqlite3.OperationalError as exc:
+            if str(exc) not in ('no such module: fts5', 'no such tokenizer: trigram'):
+                raise
+            # A fallback writer cannot maintain this index. A later supported startup will rebuild it.
+            for trigger in FTS_TRIGGERS:
+                db.execute('DROP TRIGGER IF EXISTS ' + trigger)
+            return False
+        db.execute('DROP TABLE temp.trigram_probe')
+        names = {r['name'] for r in db.execute("SELECT name FROM sqlite_master WHERE name LIKE 'posts_fts%'")}
+        columns = ','.join(SEARCH_COLUMNS)
+        old_values = ','.join('old.' + col for col in SEARCH_COLUMNS)
+        new_values = ','.join('new.' + col for col in SEARCH_COLUMNS)
+        changed = ' OR '.join(f'old.{col} IS NOT new.{col}' for col in SEARCH_COLUMNS)
+        db.execute(f'''CREATE VIRTUAL TABLE IF NOT EXISTS posts_fts
+                       USING fts5({columns},content=posts,content_rowid=rowid,tokenize=trigram)''')
+        insert = f'INSERT INTO posts_fts(rowid,{columns}) VALUES (new.rowid,{new_values});'
+        delete = f"INSERT INTO posts_fts(posts_fts,rowid,{columns}) VALUES ('delete',old.rowid,{old_values});"
+        db.execute(f'CREATE TRIGGER IF NOT EXISTS posts_fts_insert AFTER INSERT ON posts BEGIN {insert} END')
+        db.execute(f'CREATE TRIGGER IF NOT EXISTS posts_fts_update AFTER UPDATE ON posts '
+                   f'WHEN old.rowid IS NOT new.rowid OR {changed} BEGIN {delete} {insert} END')
+        db.execute(f'CREATE TRIGGER IF NOT EXISTS posts_fts_delete AFTER DELETE ON posts BEGIN {delete} END')
+        if not {'posts_fts', *FTS_TRIGGERS} <= names:
+            db.execute("INSERT INTO posts_fts(posts_fts) VALUES ('rebuild')")
+        return True
+
     @contextmanager
     def connect(self):
         db = sqlite3.connect(self.path, timeout=15)
         db.row_factory = sqlite3.Row
-        db.execute('PRAGMA foreign_keys=ON')
         try:
+            db.execute('PRAGMA foreign_keys=ON')
+            db.execute('PRAGMA synchronous=FULL')
+            db.execute('PRAGMA temp_store=MEMORY')
+            db.execute('PRAGMA cache_size=-65536')
+            db.execute('PRAGMA busy_timeout=15000')
             with db:
                 yield db
         finally:
@@ -261,14 +372,56 @@ class Store:
         latest = db.execute('SELECT id FROM posts WHERE user=? ORDER BY LENGTH(id) DESC,id DESC LIMIT 1', (user,)).fetchone()
         return str(min(baseline, int(latest['id'])) if latest else baseline)
 
-    def submit(self, value, limit=0, source='website', db=None):
+    def backfill_blogger(self, user, channel='posts'):
+        if not re.fullmatch(r'@?[A-Za-z0-9_]{1,15}', user):
+            raise ValueError('请输入有效的 X 博主账号')
+        user = target(user)['user']
+        if channel not in PROFILE_CHANNELS:
+            raise ValueError('无效的补采频道')
+        mode, suffix = PROFILE_CHANNELS[channel]
+        url = f'https://x.com/{user}/{suffix}'
+        with self.connect() as db:
+            db.execute('BEGIN IMMEDIATE')
+            existing = db.execute("""SELECT * FROM tasks WHERE url=? AND task_kind='profile_backfill'
+                                   AND status IN ('queued','running','retry','awaiting_confirmation')""",
+                                  (url,)).fetchone()
+            if existing:
+                return dict(existing), True
+            self.add_blogger(user, db)
+            now, identifier = time.time(), uuid.uuid4().hex
+            db.execute("""INSERT INTO tasks(id,user,url,limit_count,source,next_run,created,task_kind,crawl_mode)
+                          VALUES (?,?,?,0,'profile_backfill',?,?,'profile_backfill',?)""",
+                       (identifier, user, url, now, now, mode))
+            record_coverage(db, user, channel=channel, mode='backfill', state='queued')
+            return dict(db.execute('SELECT * FROM tasks WHERE id=?', (identifier,)).fetchone()), False
+
+    @staticmethod
+    def _backfill_coverage(db, row, state, *, reason=''):
+        if row['task_kind'] != 'profile_backfill':
+            return
+        channel = next(key for key, (mode, _) in PROFILE_CHANNELS.items() if mode == row['crawl_mode'])
+        if state == 'ok':
+            if not row['probe_complete']:
+                state, reason = 'incomplete', 'traversal_unverified'
+            else:
+                segment = db.execute("""SELECT COUNT(*) AS post_count,
+                                        MIN(CAST(strftime('%s',p.posted_at) AS INTEGER)) AS earliest_at,
+                                        MAX(CAST(strftime('%s',p.posted_at) AS INTEGER)) AS latest_at FROM crawl_posts c
+                                        JOIN posts p ON p.id=c.tweet_id WHERE c.task_id=? AND c.completed=1""",
+                                     (row['id'],)).fetchone()
+                record_coverage(db, row['user'], channel=channel, mode='backfill', stop_reason='traversal_complete',
+                                **dict(segment))
+                return
+        record_coverage(db, row['user'], channel=channel, mode='backfill', state=state, stop_reason=reason)
+
+    def submit(self, value, limit=0, source='website', db=None, *, repair_targets=()):
         parsed = target(value)
         if type(limit) is not int or not 0 <= limit <= 10000:
             raise ValueError('无效的下载范围')
         if db is None:
             with self.connect() as connection:
                 connection.execute('BEGIN IMMEDIATE')
-                return self.submit(value, limit, source, connection)
+                return self.submit(value, limit, source, connection, repair_targets=repair_targets)
         self.add_blogger(parsed['user'], db)
         blogger = db.execute('SELECT * FROM bloggers WHERE user=?', (parsed['user'],)).fetchone()
         history = db.execute("SELECT MIN(created) created FROM tasks WHERE user=? AND task_kind='history'", (parsed['user'],)).fetchone()['created']
@@ -278,10 +431,21 @@ class Store:
                               AND (task_kind=? OR task_kind='legacy')
                               AND status IN ('queued','running','retry','awaiting_confirmation')""",
                               (parsed['user'], parsed['post_id'], kind)).fetchone()
+        if parsed['post_id']:
+            same_post = db.execute("""SELECT * FROM tasks WHERE post_id=? AND status IN ('queued','running','retry')
+                AND (? OR source='maintenance_repair' OR EXISTS (
+                    SELECT 1 FROM task_repair_targets WHERE task_id=tasks.id AND outcome IS NULL))
+                ORDER BY status='running' DESC,created LIMIT 1""",
+                (parsed['post_id'], source == 'maintenance_repair')).fetchone()
+            existing = same_post or existing
         if existing:
-            if source != 'scheduled' and existing['source'] == 'scheduled' and existing['status'] in ('queued', 'retry'):
-                db.execute('UPDATE tasks SET source=?,next_run=? WHERE id=?', (source, time.time(), existing['id']))
+            if existing['status'] in ('queued', 'retry') and source != existing['source'] and (
+                    source == 'maintenance_repair' or source != 'scheduled' and existing['source'] == 'scheduled'):
+                due = existing['next_run'] if source == 'maintenance_repair' else time.time()
+                db.execute('UPDATE tasks SET source=?,next_run=? WHERE id=?', (source, due, existing['id']))
                 existing = db.execute('SELECT * FROM tasks WHERE id=?', (existing['id'],)).fetchone()
+            if repair_targets:
+                self._attach_repair(db, existing, repair_targets)
             return dict(existing), True
         identifier, now = uuid.uuid4().hex, time.time()
         since_id = None
@@ -297,7 +461,17 @@ class Store:
         db.execute('''INSERT INTO tasks(id,user,post_id,url,limit_count,source,next_run,created,task_kind,since_id)
                       VALUES (?,?,?,?,?,?,?,?,?,?)''',
                    (identifier, parsed['user'], parsed['post_id'], parsed['url'], limit, source, now, now, kind, since_id))
-        return dict(db.execute('SELECT * FROM tasks WHERE id=?', (identifier,)).fetchone()), False
+        task = db.execute('SELECT * FROM tasks WHERE id=?', (identifier,)).fetchone()
+        if repair_targets:
+            self._attach_repair(db, task, repair_targets)
+        return dict(task), False
+
+    @staticmethod
+    def _attach_repair(db, task, targets):
+        db.executemany("""INSERT INTO task_repair_targets(task_id,media_id,post_id,path,first_generation)
+            VALUES (?,?,?,?,?) ON CONFLICT(task_id,media_id,path) DO UPDATE SET
+            first_generation=excluded.first_generation,outcome=NULL WHERE task_repair_targets.outcome IS NOT NULL""",
+            ((task['id'], row['id'], row['post_id'], row['path'], task['generation'] + 1) for row in targets))
 
     def subscribe(self, value, schedule='quarterly'):
         parsed = target(value)
@@ -320,13 +494,39 @@ class Store:
         return self.execute('UPDATE subscriptions SET schedule=?,enabled=?,limit_count=0,next_run=? WHERE user=?',
                             (schedule, enabled and schedule != 'once', due, user))
 
-    def schedule(self, timestamp=None):
+    def bulk_subscriptions(self, action, users, schedule=None):
+        affected = 0
+        with self.connect() as db:
+            db.execute('BEGIN IMMEDIATE')
+            for user in dict.fromkeys(users):
+                sub = db.execute('SELECT * FROM subscriptions WHERE user=?', (user,)).fetchone()
+                if not sub:
+                    continue
+                if action == 'pause' and sub['enabled']:
+                    affected += db.execute('UPDATE subscriptions SET enabled=0 WHERE user=?', (user,)).rowcount
+                elif action == 'resume' and not sub['enabled'] and sub['schedule'] != 'once':
+                    due = next_update(sub['schedule'])
+                    affected += db.execute('UPDATE subscriptions SET enabled=1,next_run=? WHERE user=?', (due, user)).rowcount
+                elif action == 'schedule' and sub['schedule'] != schedule:
+                    due = next_update(schedule)
+                    affected += db.execute('UPDATE subscriptions SET schedule=?,enabled=?,limit_count=0,next_run=? WHERE user=?',
+                                           (schedule, sub['enabled'] and schedule != 'once', due, user)).rowcount
+                elif action == 'update_now':
+                    before = db.execute('SELECT source FROM tasks WHERE id=?', (sub['last_task'],)).fetchone()
+                    task, duplicate = self.submit(user, source='update', db=db)
+                    if not duplicate or task['id'] != sub['last_task'] or (before and before['source'] != task['source']):
+                        affected += db.execute('UPDATE subscriptions SET last_task=? WHERE user=?', (task['id'], user)).rowcount
+                elif action == 'delete':
+                    affected += db.execute('DELETE FROM subscriptions WHERE user=?', (user,)).rowcount
+        return {'affected': affected, 'skipped': len(users) - affected}
+
+    def schedule(self, timestamp=None, *, pool=None):
         now = time.time() if timestamp is None else timestamp
         if not in_update_window(now):
             return 0
         with self.connect() as db:
             db.execute('BEGIN IMMEDIATE')
-            if self._cooldown_until(db) > now:
+            if self._cooldown_until(db) > now or pool is not None and pool.effective_cooldown_until(now, db=db) > now:
                 return 0
             self._spread_overdue(db, now)
             dispatch = db.execute("SELECT value FROM settings WHERE key IN ('scheduled_dispatch_after','scheduled_claim_after')").fetchall()
@@ -364,32 +564,88 @@ class Store:
             else:
                 db.execute('UPDATE tasks SET next_run=? WHERE id=?', (due, identifier))
 
-    def claim(self, timestamp=None):
+    def claim(self, lane=None, exclude_users=(), pool=None, timestamp=None):
+        # Older callers pass the timestamp positionally.
+        if isinstance(lane, (float, int)) and timestamp is None:
+            lane, timestamp = None, lane
+        if lane not in (None, 'fast', 'slow'):
+            raise ValueError('无效的下载通道')
         now = time.time() if timestamp is None else timestamp
+        if lane == 'slow' and not in_update_window(now):
+            return None
         with self.connect() as db:
             db.execute('BEGIN IMMEDIATE')
             if self._cooldown_until(db) > now:
                 return None
             dispatch = db.execute("SELECT value FROM settings WHERE key='scheduled_claim_after'").fetchone()
             automatic_allowed = in_update_window(now) and (not dispatch or json.loads(dispatch['value']) <= now)
-            row = db.execute("""SELECT * FROM tasks WHERE status IN ('queued','retry') AND next_run<=?
-                                AND cooldown_until<=? AND (source!='scheduled' OR ?)
-                                ORDER BY CASE task_kind WHEN 'incremental' THEN 0 WHEN 'single' THEN 1 ELSE 2 END,
-                                next_run,created LIMIT 1""", (now, now, automatic_allowed)).fetchone()
+            filters = ["status IN ('queued','retry')", 'next_run<=?', 'cooldown_until<=?', "(source!='scheduled' OR ?)"]
+            filters.append("""(post_id IS NULL OR NOT EXISTS
+                (SELECT 1 FROM tasks r WHERE r.post_id=tasks.post_id AND r.status='running'))""")
+            args = [now, now, automatic_allowed]
+            priority = "CASE task_kind WHEN 'incremental' THEN 0 WHEN 'single' THEN 1 ELSE 2 END"
+            if lane:
+                filters.extend((f'({FAST_TASK_SQL})' if lane == 'fast' else f'NOT ({FAST_TASK_SQL})',
+                                "NOT EXISTS (SELECT 1 FROM tasks r WHERE r.user=tasks.user AND r.status='running')"))
+                if lane == 'fast':
+                    priority = 'post_id IS NULL'
+            if exclude_users:
+                filters.append('user NOT IN (' + ','.join('?' for _ in exclude_users) + ')')
+                args.extend(exclude_users)
+            matches = db.execute('SELECT * FROM tasks WHERE ' + ' AND '.join(filters) +
+                                 f' ORDER BY {priority},next_run,created' + (' LIMIT 1' if pool is None else ''), args)
+            row = credentials = None
+            available = {}
+            for candidate in matches:
+                if pool is not None:
+                    preferred = candidate['account_id'] or None
+                    if preferred not in available:
+                        available[preferred] = pool.select_account(preferred, now, db=db)[0]
+                    credentials = available[preferred]
+                    if credentials is None:
+                        continue
+                row = candidate
+                break
+            matches.close()
             if not row:
                 return None
+            repair = db.execute('SELECT 1 FROM task_repair_targets WHERE task_id=? AND outcome IS NULL',
+                                (row['id'],)).fetchone()
+            if repair:
+                if not db.execute("""SELECT 1 FROM task_repair_targets r
+                       JOIN media m ON m.id=r.media_id AND m.path=r.path AND m.post_id=r.post_id
+                       JOIN posts p ON p.id=r.post_id WHERE r.task_id=? AND r.outcome IS NULL""",
+                                  (row['id'],)).fetchone():
+                    db.execute("UPDATE tasks SET status='cancelled',finished=?,error='修复目标已不存在' WHERE id=?",
+                               (now, row['id']))
+                    return None
+                db.execute("UPDATE tasks SET source='maintenance_repair' WHERE id=?", (row['id'],))
             db.execute("""UPDATE tasks SET status='running',attempts=attempts+1,generation=generation+1,started=?,
-                          finished=NULL,error=NULL WHERE id=?""", (now, row['id']))
+                          finished=NULL,error=NULL,account_id=? WHERE id=?""",
+                       (now, credentials['account_id'] if credentials else row['account_id'], row['id']))
             if row['source'] == 'scheduled':
                 db.execute("INSERT INTO settings VALUES ('scheduled_claim_after',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
                            (json.dumps(now + random.randint(15, 30) * 60),))
             task = dict(db.execute('SELECT * FROM tasks WHERE id=?', (row['id'],)).fetchone())
             task['cookie_revision'] = self._cookie_revision(db)
+            if credentials:
+                task['_credentials'] = credentials
             return task
 
     def cancel(self, identifier):
-        return self.execute("""UPDATE tasks SET status='cancelled',finished=?
-                              WHERE id=? AND status IN ('queued','running','retry','failed','awaiting_confirmation')""", (time.time(), identifier))
+        with self.connect() as db:
+            db.execute('BEGIN IMMEDIATE')
+            row = db.execute("""SELECT * FROM tasks WHERE id=?
+                              AND status IN ('queued','running','retry','failed','awaiting_confirmation')""",
+                             (identifier,)).fetchone()
+            return self._cancel_task(db, row) if row else 0
+
+    def _cancel_task(self, db, row):
+        changed = db.execute("UPDATE tasks SET status='cancelled',finished=? WHERE id=?",
+                             (time.time(), row['id'])).rowcount
+        if changed:
+            self._backfill_coverage(db, row, 'cancelled', reason='cancelled')
+        return changed
 
     def confirm_history(self, identifier, choice):
         if choice not in ('all', 'recent300', 'skip'):
@@ -419,12 +675,20 @@ class Store:
     def _retry_task(self, db, row):
         if row['task_kind'] == 'history' and row['history_choice'] == 'skip':
             return 0
-        if db.execute("""SELECT 1 FROM tasks WHERE url=? AND (task_kind=? OR task_kind='legacy' OR ?='legacy') AND id!=?
-                       AND status IN ('queued','running','retry','awaiting_confirmation')""", (row['url'], row['task_kind'], row['task_kind'], row['id'])).fetchone():
+        if db.execute("""SELECT 1 FROM tasks WHERE id!=? AND status IN ('queued','running','retry','awaiting_confirmation')
+                       AND ((url=? AND (task_kind=? OR task_kind='legacy' OR ?='legacy'))
+                         OR (post_id=? AND (source='maintenance_repair' OR ?='maintenance_repair')))""",
+                      (row['id'], row['url'], row['task_kind'], row['task_kind'], row['post_id'], row['source'])).fetchone():
             return 0
+        db.execute("""UPDATE task_repair_targets SET outcome=NULL,first_generation=?
+                      WHERE task_id=? AND outcome!='replaced'""", (row['generation'] + 1, row['id']))
         status = 'awaiting_confirmation' if row['task_kind'] == 'history' and row['media_posts'] > 1000 and not row['history_choice'] else 'queued'
-        return db.execute("""UPDATE tasks SET status=?,source='website',attempts=0,next_run=?,finished=NULL,
+        changed = db.execute("""UPDATE tasks SET status=?,source=CASE WHEN source IN ('maintenance_repair','profile_backfill') THEN source ELSE 'website' END,
+                            attempts=0,next_run=?,finished=NULL,
                             started=NULL,error=NULL WHERE id=?""", (status, max(time.time(), row['cooldown_until']), row['id'])).rowcount
+        if changed:
+            self._backfill_coverage(db, row, status)
+        return changed
 
     def delete_task(self, identifier):
         with self.connect() as db:
@@ -437,19 +701,47 @@ class Store:
             db.execute('UPDATE subscriptions SET last_task=NULL WHERE last_task=?', (identifier,))
             return db.execute('DELETE FROM tasks WHERE id=?', (identifier,)).rowcount
 
+    @staticmethod
+    def _task_counts(db, where='', args=()):
+        grouped = {row['status']: row['n'] for row in db.execute(
+            'SELECT status,COUNT(*) n FROM tasks' + where + ' GROUP BY status', args)}
+        return {name: sum(grouped.get(status, 0) for status in statuses) if statuses else sum(grouped.values())
+                for name, statuses in TASK_FILTERS.items()}
+
     def list_tasks(self, task_filter='all', q='', limit=100, offset=0):
         query_where, query_args = task_selection('all', q)
         where, args = task_selection(task_filter, q)
         with self.connect() as db:
             db.execute('BEGIN')
-            grouped = {row['status']: row['n'] for row in db.execute('SELECT status,COUNT(*) n FROM tasks' + query_where + ' GROUP BY status', query_args)}
-            counts = {name: sum(grouped.values()) if not statuses else sum(grouped.get(status, 0) for status in statuses)
-                      for name, statuses in TASK_FILTERS.items()}
-            items = [dict(row) for row in db.execute('''SELECT t.*,(SELECT COUNT(*) FROM posts p WHERE p.user=t.user) archive_posts
-                                                       FROM tasks t''' + where + ' ORDER BY created DESC,id DESC LIMIT ? OFFSET ?',
-                                                      [*args, max(1, min(limit, 200)), max(0, offset)])]
+            counts = self._task_counts(db, query_where, query_args)
+            items = [public_task(row) for row in db.execute(TASK_LIST_SELECT + where + ' ORDER BY created DESC,id DESC LIMIT ? OFFSET ?',
+                                                     [*args, max(1, min(limit, 200)), max(0, offset)])]
             return {'items': items, 'total': counts[task_filter], 'counts': counts,
                     'cooldown_until': self._cooldown_until(db)}
+
+    def task_overview(self, limit=12):
+        tiers = (
+            (('running',), 'started DESC,created DESC'),
+            (('awaiting_confirmation',), 'created DESC'),
+            (('queued',), 'next_run ASC,created DESC'),
+            (('retry',), 'next_run ASC,created DESC'),
+            (('failed',), 'finished DESC,created DESC'),
+            (('succeeded', 'cancelled'), 'COALESCE(finished,created) DESC'),
+        )
+        with self.connect() as db:
+            db.execute('BEGIN')
+            counts = self._task_counts(db)
+            items = []
+            # Status tiers are disjoint and task IDs are unique within this snapshot.
+            for statuses, order in tiers:
+                remaining = limit - len(items)
+                if remaining <= 0:
+                    break
+                slots = ','.join('?' for _ in statuses)
+                items.extend(public_task(row) for row in db.execute(
+                    f'{TASK_LIST_SELECT} WHERE status IN ({slots}) ORDER BY {order},id DESC LIMIT ?',
+                    (*statuses, remaining)))
+            return {'counts': counts, 'cooldown_until': self._cooldown_until(db), 'items': items}
 
     def bulk_tasks(self, action, task_filter='all', q=''):
         if action not in ('cancel', 'retry', 'delete'):
@@ -461,7 +753,7 @@ class Store:
             affected = 0
             for row in rows:
                 if action == 'cancel' and row['status'] in (*ACTIVE, 'failed', 'awaiting_confirmation'):
-                    affected += db.execute("UPDATE tasks SET status='cancelled',finished=? WHERE id=?", (time.time(), row['id'])).rowcount
+                    affected += self._cancel_task(db, row)
                 elif action == 'retry' and row['status'] in ('failed', 'cancelled', 'retry'):
                     affected += self._retry_task(db, row)
                 elif action == 'delete' and row['status'] in ('succeeded', 'failed', 'cancelled'):
@@ -469,39 +761,83 @@ class Store:
                     affected += db.execute('DELETE FROM tasks WHERE id=?', (row['id'],)).rowcount
             return {'affected': affected, 'skipped': len(rows) - affected, 'matched': len(rows)}
 
-    def finish(self, task, result=None, error=None, retry_after=None, cooldown_scope='shared'):
+    def finish(self, task, result=None, error=None, retry_after=None, cooldown_scope='shared', *, pool=None, auth_reason=None):
+        from .media_maintenance import complete_repair, prepare_repair
+
+        verified = prepare_repair(self, task) if not error and task['source'] == 'maintenance_repair' else ()
         with self.connect() as db:
             db.execute('BEGIN IMMEDIATE')
             now = time.time()
+            credential = task.get('_credentials') if pool is not None else None
+            limited = retry_after is not None
+            cooldown_delay = max(1, retry_after) if limited else 0
+            account_limit = limited and cooldown_scope != 'task'
+            same_account = True
+            # An observed account limit outlives the task lease, but not its credential revision.
+            if credential:
+                account, revision = credential['account_id'], credential['credential_revision']
+                if account_limit:
+                    same_account = pool.record_rate_limit(account, revision, cooldown_delay,
+                                                          scope=cooldown_scope, now=now, db=db)
+            elif limited:
+                same_account = task.get('cookie_revision') == self._cookie_revision(db)
+                if account_limit and same_account:
+                    until = max(self._cooldown_until(db), now + cooldown_delay)
+                    db.execute("INSERT INTO settings VALUES ('x_rate_limit_until',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                               (json.dumps(until),))
+            if not db.execute("SELECT 1 FROM tasks WHERE id=? AND status='running' AND generation=?",
+                              (task['id'], task['generation'])).fetchone():
+                return
+            if credential and not account_limit:
+                if auth_reason:
+                    pool.record_auth_failure(account, revision, auth_reason, auth_version=credential.get('auth_version'), db=db)
+                elif not error:
+                    pool.record_success(account, revision, auth_version=credential.get('auth_version'), db=db)
+            repair_result = complete_repair(self, db, task, verified) if not error and task['source'] == 'maintenance_repair' else None
+            repair_pending = db.execute('SELECT 1 FROM task_repair_targets WHERE task_id=? AND outcome IS NULL',
+                                        (task['id'],)).fetchone()
             if error:
-                limited = retry_after is not None
-                status = 'retry' if limited or task['attempts'] < task['max_attempts'] else 'failed'
-                delay = max(1, retry_after) if limited else 30 * 2 ** (task['attempts'] - 1)
-                current_cookie = self._cookie_revision(db)
-                same_account = task.get('cookie_revision', current_cookie) == current_cookie
+                account_wait = bool(credential and auth_reason)
+                status = 'retry' if limited or account_wait or task['attempts'] < task['max_attempts'] else 'failed'
+                delay = cooldown_delay if limited else 1 if account_wait else 30 * 2 ** (task['attempts'] - 1)
                 if limited and not same_account:
                     delay, error = 1, 'X 登录设置已更新，使用新设置重试'
+                keep_cooldown = limited and same_account
                 due = now + delay
                 if task['source'] == 'scheduled':
                     due = next_work_window(due)
                 db.execute('''UPDATE tasks SET status=?,error=?,attempts=MAX(attempts-?,0),next_run=?,finished=?,
                               cooldown_scope=?,cooldown_reason=?,cooldown_until=?
                               WHERE id=? AND status='running' AND generation=? ''',
-                           (status, error, int(limited), due,
+                           (status, error, int(limited or account_wait), due,
                             now, cooldown_scope if limited else '', error if limited else '',
-                            now + delay if limited and same_account else 0, task['id'], task['generation']))
-                if limited and same_account and cooldown_scope != 'task':
-                    until = max(self._cooldown_until(db), now + delay)
-                    db.execute("INSERT INTO settings VALUES ('x_rate_limit_until',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-                               (json.dumps(until),))
+                            now + delay if keep_cooldown else 0, task['id'], task['generation']))
+                self._backfill_coverage(db, task, status, reason=(
+                    'rate_limit' if limited else 'auth_failure' if auth_reason else 'download_error'))
+                if repair_pending and task['source'] != 'maintenance_repair':
+                    db.execute("""UPDATE tasks SET source='maintenance_repair',
+                        status=CASE WHEN status='failed' THEN 'queued' ELSE status END,
+                        attempts=CASE WHEN status='failed' THEN 0 ELSE attempts END WHERE id=?""", (task['id'],))
             else:
                 posts, media = result or (0, 0)
-                changed = db.execute("""UPDATE tasks SET status='succeeded',new_posts=new_posts+?,
-                              new_media=new_media+?,finished=?,error=NULL WHERE id=? AND status='running' AND generation=?""",
-                           (posts, media, now, task['id'], task['generation'])).rowcount
+                failed = repair_result and any(r['status'] != 'replaced' for r in repair_result)
+                status = 'queued' if repair_pending else 'failed' if failed else 'succeeded'
+                changed = db.execute("""UPDATE tasks SET status=?,new_posts=new_posts+?,new_media=new_media+?,
+                              finished=?,error=?,repair_result=?,next_run=CASE WHEN ? THEN ? ELSE next_run END,
+                              attempts=CASE WHEN ? THEN 0 ELSE attempts END,
+                              source=CASE WHEN ? THEN 'maintenance_repair' ELSE source END
+                              WHERE id=? AND status='running' AND generation=?""",
+                           (status, posts, media, None if repair_pending else now,
+                            '部分或全部目标媒体未通过修复核验' if failed and not repair_pending else None,
+                            json.dumps(repair_result, ensure_ascii=False) if repair_result else None,
+                            bool(repair_pending), now, bool(repair_pending), bool(repair_pending),
+                            task['id'], task['generation'])).rowcount
                 if changed and task['post_id'] is None:
-                    db.execute('UPDATE bloggers SET last_success_at=? WHERE user=?', (now, task['user']))
                     current = db.execute('SELECT * FROM tasks WHERE id=?', (task['id'],)).fetchone()
+                    if current['task_kind'] == 'profile_backfill':
+                        self._backfill_coverage(db, current, 'ok')
+                        return
+                    db.execute('UPDATE bloggers SET last_success_at=? WHERE user=?', (now, task['user']))
                     if current['task_kind'] == 'history':
                         db.execute('UPDATE bloggers SET history_status=? WHERE user=?',
                                    ('recent300' if current['history_choice'] == 'recent300' else 'complete', task['user']))

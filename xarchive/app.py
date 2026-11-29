@@ -1,6 +1,7 @@
 import base64
 import hashlib
 import hmac
+import math
 import os
 import re
 import secrets
@@ -10,15 +11,25 @@ import time
 from typing import Literal
 from contextlib import asynccontextmanager
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
-from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
-from pydantic import BaseModel, ConfigDict, Field, SecretStr
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator, model_validator
 
-from .store import Store, target
+from .store import Store, public_task, target, task_lane
 from .worker import Worker
 from .sharing import register_sharing, share_origin, public_request_allowed
+from .accounts import AccountPool, register_account_routes
+from .backups import BackupService, register_backup_routes
+from .http_cache import SelectiveGZipMiddleware, cached_bytes_response, cached_file_response
+from .media_assets import MediaAssetService, ThumbBusyError
+from .media_maintenance import MaintenanceService, register_maintenance_routes
+from .ai_bridge import AnalysisBridge, AnalysisError
+from .exports import ExportError, ExportManager
+from .redesign_api import register_redesign_routes
+from .task_contracts import BulkSnapshotConflict, TaskBulkCoordinator
+from .video_feed import list_video_feed
 
 STATIC = Path(__file__).resolve().parent / 'static'
 
@@ -31,6 +42,21 @@ def password_hash(value, salt):
     return hashlib.scrypt(value.encode(), salt=bytes.fromhex(salt), n=16384, r=8, p=1).hex()
 
 
+def validate_proxy(value):
+    try:
+        parsed = urlsplit(value)
+        port = parsed.port
+        valid = (parsed.scheme in ('http', 'https') and parsed.hostname
+                 and (port is None or 1 <= port <= 65535) and parsed.path in ('', '/')
+                 and not parsed.query and not parsed.fragment
+                 and not any(c.isspace() or ord(c) < 32 or c == '\\' for c in value))
+    except ValueError:
+        valid = False
+    if not valid:
+        raise ValueError('代理地址需要有效的 HTTP / HTTPS 根地址和端口')
+    return parsed
+
+
 class Body(BaseModel):
     model_config = ConfigDict(extra='forbid', strict=True)
 
@@ -41,6 +67,18 @@ class Password(Body):
 
 Schedule = Literal['once', 'daily', 'three_days', 'weekly', 'monthly', 'quarterly', 'yearly']
 TaskFilter = Literal['all', 'active', 'confirmation', 'attention', 'done']
+BloggerSort = Literal['featured', 'posts', 'media', 'size', 'latest_post', 'last_success', 'name', 'next', 'attention']
+BloggerHealth = Literal['all', 'attention', 'paused', 'active']
+SettingsGroup = Literal['accounts', 'capture', 'schedule', 'ai', 'scriptcat', 'storage', 'appearance']
+SETTINGS_GROUPS = {
+    'accounts': ('账号', 'Cookie 登录 账号池', ('cookies', 'clear_cookies')),
+    'capture': ('采集', '代理 下载 抓取 超时', ('x_proxy', 'clear_proxy', 'timeout_minutes')),
+    'schedule': ('调度', '计划 更新 周期 时区 限流 工作窗口', ('default_schedule',)),
+    'ai': ('AI 分析', '导出 模型 连接', ('default_connection_id',)),
+    'scriptcat': ('ScriptCat', '脚本猫 浮窗 密码', ('password', 'clear_password')),
+    'storage': ('存储', '旧库 备份 保留', ('backup_retention',)),
+    'appearance': ('外观', '主题 浅色 深色 系统', ('theme',)),
+}
 
 
 class Intake(Body):
@@ -63,10 +101,38 @@ class SubscriptionEdit(Body):
     schedule: Schedule = 'quarterly'
 
 
+class SubscriptionBulk(Body):
+    action: Literal['pause', 'resume', 'schedule', 'update_now', 'delete']
+    users: list[str] = Field(min_length=1, max_length=1000)
+    schedule: Schedule | None = None
+
+    @field_validator('users')
+    @classmethod
+    def handles(cls, values):
+        if any(not re.fullmatch(r'@?[A-Za-z0-9_]{1,15}', user) for user in values):
+            raise ValueError('需要有效的 X 博主账号')
+        return [target(user)['user'] for user in values]
+
+    @model_validator(mode='after')
+    def required_schedule(self):
+        if self.action == 'schedule' and self.schedule is None:
+            raise ValueError('请选择更新频率')
+        return self
+
+
 class TaskBulk(Body):
     action: Literal['cancel', 'retry', 'delete']
     filter: TaskFilter = 'all'
     q: str = Field(default='', max_length=200)
+    scope: Literal['filtered', 'selected'] | None = None
+    task_ids: list[str] | None = Field(default=None, min_length=1, max_length=1000)
+    snapshot_id: str | None = Field(default=None, min_length=1, max_length=128)
+
+    def selection(self):
+        scope = self.scope or ('selected' if self.task_ids is not None else 'filtered')
+        if scope == 'filtered' and self.task_ids is not None:
+            raise ValueError('按筛选批量操作不能同时提交任务 ID')
+        return dict(action=self.action, scope=scope, task_ids=self.task_ids, task_filter=self.filter, q=self.q)
 
 
 class HistoryConfirm(Body):
@@ -85,6 +151,26 @@ class SettingsEdit(Body):
     default_schedule: Schedule = 'quarterly'
 
 
+class SettingsGroupEdit(Body):
+    cookies: SecretStr | None = Field(default=None, max_length=100000)
+    clear_cookies: bool | None = None
+    x_proxy: SecretStr | None = Field(default=None, max_length=2048)
+    clear_proxy: bool | None = None
+    timeout_minutes: int | None = Field(default=None, ge=0, le=1440)
+    default_schedule: Schedule | None = None
+    default_connection_id: str | None = Field(default=None, max_length=128)
+    password: SecretStr | None = Field(default=None, min_length=8, max_length=256)
+    clear_password: bool | None = None
+    backup_retention: int | None = Field(default=None, ge=1, le=100)
+    theme: Literal['system', 'light', 'dark'] | None = None
+
+
+class ConnectionTest(Body):
+    cookies: SecretStr | None = Field(default=None, max_length=100000)
+    x_proxy: SecretStr | None = Field(default=None, max_length=2048)
+    use_saved_proxy: bool = True
+
+
 class PostEdit(Body):
     favorite: bool | None = None
     tags: str | None = Field(default=None, max_length=500)
@@ -93,35 +179,74 @@ class PostEdit(Body):
 
 def create_app(data_dir=None, run_worker=True, runner=None):
     store = Store(data_dir or os.environ.get('XARCHIVE_DATA', 'data'))
+    from . import engine
     from .engine import Engine, parse_cookies
-    from .library import list_bloggers, list_posts, safe_file
+    from .library import TWEET_ID, list_bloggers, list_posts, list_tags, safe_file, storage_summary
+    from .removal import ArchiveBusy, HANDLE_FOLDER, delete_archive
+    media_assets = MediaAssetService(store)
+    account_pool = AccountPool(store)
+    backup_service = BackupService(store, retain=store.setting('backup_retention', 7))
+    task_bulk = TaskBulkCoordinator()
+    export_manager = ExportManager(store, background=run_worker)
+    analysis_bridge = AnalysisBridge(store, export_manager, background=run_worker)
     if runner is None and run_worker:
         runner = Engine(store)
-    worker = Worker(store, runner)
+    worker = Worker(store, runner, pool=account_pool)
+
+    def submit_repair(url):
+        result = store.submit(url, source='maintenance_repair')
+        worker.wake('fast')
+        return result
+
+    maintenance_service = MaintenanceService(store, submit_repair=submit_repair,
+                                             scope_guard=worker.hold_download_claims, scoped=True)
     login_lock = threading.Lock()
     failures = {}
     connection_lock = threading.Lock()
     connection_failures = {}
+    probe_slots = threading.BoundedSemaphore(2)
     public_origin = share_origin()
 
     @asynccontextmanager
     async def lifespan(app):
-        if run_worker:
-            worker.start()
-        yield
-        if run_worker:
-            worker.stop()
+        try:
+            if run_worker:
+                worker.start()
+                media_assets.start()
+                backup_service.start()
+            yield
+        finally:
+            try:
+                if run_worker:
+                    worker.stop()
+                    backup_service.stop()
+                    media_assets.stop()
+            finally:
+                task_bulk.close()
+                try:
+                    analysis_bridge.close()
+                finally:
+                    export_manager.close()
 
     app = FastAPI(title='X Archive', lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     app.state.store, app.state.worker = store, worker
+    app.state.media_assets, app.state.account_pool = media_assets, account_pool
+    app.state.backup_service, app.state.maintenance_service = backup_service, maintenance_service
+    app.state.task_bulk, app.state.export_manager, app.state.analysis_bridge = task_bulk, export_manager, analysis_bridge
+    app.add_middleware(SelectiveGZipMiddleware, compress_index=False)
 
     @app.exception_handler(ValueError)
     async def bad_value(request, exc):
-        return JSONResponse({'error': str(exc)}, status_code=400)
+        status = exc.status_code if isinstance(exc, (BulkSnapshotConflict, ExportError, AnalysisError)) else 400
+        return JSONResponse({'error': str(exc)}, status_code=status)
 
     @app.exception_handler(HTTPException)
     async def http_error(request, exc):
         return JSONResponse({'error': exc.detail}, status_code=exc.status_code)
+
+    @app.exception_handler(ArchiveBusy)
+    async def archive_busy(request, exc):
+        return JSONResponse({'error': '该博主有下载任务正在收尾，请稍后重试'}, status_code=409)
 
     from fastapi.exceptions import RequestValidationError
 
@@ -132,21 +257,22 @@ def create_app(data_dir=None, run_worker=True, runner=None):
 
     @app.middleware('http')
     async def guards(request, call_next):
+        no_store = {'Cache-Control': 'no-store'}
         if not public_request_allowed(request, public_origin):
-            return JSONResponse({'error': '页面不存在'}, status_code=404)
+            return JSONResponse({'error': '页面不存在'}, status_code=404, headers=no_store)
         if request.method in ('POST', 'PUT', 'PATCH', 'DELETE'):
             if int(request.headers.get('content-length', '0') or 0) > 131072:
-                return JSONResponse({'error': '请求过大'}, status_code=413)
+                return JSONResponse({'error': '请求过大'}, status_code=413, headers=no_store)
             origin = request.headers.get('origin')
             expected = str(request.base_url).rstrip('/')
             # Bearer credentials are explicit, not ambient browser cookies; GM requests may carry X's Origin.
             if origin and origin != expected and not request.headers.get('authorization', '').startswith('Bearer '):
-                return JSONResponse({'error': '不接受跨站网页请求；浮窗请使用连接凭据'}, status_code=403)
+                return JSONResponse({'error': '不接受跨站网页请求；浮窗请使用连接凭据'}, status_code=403, headers=no_store)
             chunks, size = [], 0
             async for chunk in request.stream():
                 size += len(chunk)
                 if size > 131072:
-                    return JSONResponse({'error': '请求过大'}, status_code=413)
+                    return JSONResponse({'error': '请求过大'}, status_code=413, headers=no_store)
                 chunks.append(chunk)
             # Starlette's middleware replays _body after the request stream has been consumed.
             request._body = b''.join(chunks)
@@ -154,7 +280,7 @@ def create_app(data_dir=None, run_worker=True, runner=None):
         response.headers['X-Content-Type-Options'] = 'nosniff'
         response.headers['Referrer-Policy'] = 'same-origin'
         response.headers['Content-Security-Policy'] = "default-src 'self'; img-src 'self' data:; media-src 'self'; style-src 'self'; script-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
-        if request.url.path.startswith('/api/'):
+        if request.url.path.startswith('/api/') and not getattr(request.state, 'archive_cached', False):
             response.headers['Cache-Control'] = 'no-store'
         if request.url.path.startswith('/s/'):
             response.headers['Cache-Control'] = 'private, no-store'
@@ -211,9 +337,10 @@ def create_app(data_dir=None, run_worker=True, runner=None):
     @app.get('/health')
     def health():
         store.query('SELECT 1')
-        worker_ok = worker.healthy()
+        lanes = worker.lane_health()
+        worker_ok = all(lanes.values())
         healthy = not run_worker or worker_ok
-        return JSONResponse({'status': 'ok' if healthy else 'degraded', 'worker': worker_ok},
+        return JSONResponse({'status': 'ok' if healthy else 'degraded', 'worker': worker_ok, 'lanes': lanes},
                             status_code=200 if healthy else 503)
 
     @app.get('/api/v1/auth')
@@ -262,20 +389,30 @@ def create_app(data_dir=None, run_worker=True, runner=None):
         response.delete_cookie('session')
         return {'ok': True}
 
+    def cooldown_until(db=None, legacy=None):
+        now = time.time()
+        legacy = store._cooldown_until(db) if legacy is None else legacy
+        return max(legacy if legacy > now else 0, account_pool.effective_cooldown_until(now, db=db))
+
     @app.get('/api/v1/stats')
-    def stats(_=Depends(admin)):
+    def stats(since: float = Query(0, ge=0), _=Depends(admin)):
         with store.connect() as db:
+            db.execute('BEGIN')
             counts = db.execute('''SELECT
                 (SELECT COUNT(*) FROM posts) posts,
                 (SELECT COUNT(*) FROM media) media,
                 (SELECT COUNT(*) FROM bloggers) bloggers,
                 (SELECT COUNT(*) FROM subscriptions) subscriptions,
                 (SELECT COUNT(*) FROM tasks WHERE status IN ('queued','running','retry')) active_tasks,
-                (SELECT COUNT(*) FROM tasks WHERE status='awaiting_confirmation') confirmation_tasks
+                (SELECT COUNT(*) FROM tasks WHERE status='awaiting_confirmation') confirmation_tasks,
+                (SELECT COALESCE(MAX(added),0) FROM posts) archive_cursor
             ''').fetchone()
             featured = db.execute('''SELECT user,display_name FROM bloggers WHERE featured=1
                                      ORDER BY created DESC,user LIMIT 6''')
-            return {**dict(counts), 'featured_bloggers': [dict(row) for row in featured]}
+            new_posts = (db.execute('SELECT COUNT(*) FROM posts WHERE added>?', (since,)).fetchone()[0]
+                         if since > 0 and math.isfinite(since) else 0)
+            return {**dict(counts), 'featured_bloggers': [dict(row) for row in featured],
+                    'cooldown_until': cooldown_until(db=db), 'new_posts_since': new_posts}
 
     @app.post('/api/v1/tasks')
     def submit(body: Intake, who=Depends(identity)):
@@ -289,7 +426,8 @@ def create_app(data_dir=None, run_worker=True, runner=None):
             return {'user': parsed['user'], 'archive_path': '/?user=' + parsed['user']}
         else:
             task, duplicate = store.submit(body.url, source='update' if body.mode == 'update' else who)
-        return {'task': task, 'duplicate': duplicate, 'archive_path': archive_path(task)}
+        worker.wake(task_lane(task))
+        return {'task': public_task(task), 'duplicate': duplicate, 'archive_path': archive_path(task)}
 
     def archive_path(task):
         return '/?post=' + task['post_id'] if task['post_id'] else '/?user=' + task['user']
@@ -297,18 +435,39 @@ def create_app(data_dir=None, run_worker=True, runner=None):
     @app.get('/api/v1/tasks')
     def tasks(limit: int = 100, offset: int = 0, filter: TaskFilter = 'all',
               q: str = Query(default='', max_length=200), _=Depends(admin)):
-        return store.list_tasks(filter, q, max(1, min(limit, 200)), max(0, offset))
+        result = store.list_tasks(filter, q, max(1, min(limit, 200)), max(0, offset))
+        result['cooldown_until'] = cooldown_until(legacy=result['cooldown_until'])
+        return result
+
+    @app.post('/api/v1/tasks/bulk/preview')
+    def preview_bulk_tasks(body: TaskBulk, _=Depends(admin)):
+        return task_bulk.preview(store, **body.selection())
 
     @app.post('/api/v1/tasks/bulk')
     def bulk_tasks(body: TaskBulk, _=Depends(admin)):
-        return store.bulk_tasks(body.action, body.filter, body.q)
+        if {'scope', 'task_ids', 'snapshot_id'} & body.model_fields_set:
+            selection = body.selection()
+            if selection['scope'] == 'filtered' and not body.snapshot_id:
+                raise BulkSnapshotConflict('请先预览跨页批量任务')
+            result = task_bulk.execute(store, **selection, snapshot_id=body.snapshot_id)
+        else:
+            result = store.bulk_tasks(body.action, body.filter, body.q)
+        if body.action == 'retry' and result['affected']:
+            worker.wake()
+        return result
+
+    @app.get('/api/v1/tasks/overview')
+    def tasks_overview(limit: int = Query(12, ge=1, le=50), _=Depends(admin)):
+        result = store.task_overview(limit)
+        result['cooldown_until'] = cooldown_until(legacy=result['cooldown_until'])
+        return result
 
     @app.get('/api/v1/tasks/{identifier}')
     def task_detail(identifier: str, _=Depends(identity)):
         rows = store.query('SELECT * FROM tasks WHERE id=?', (identifier,))
         if not rows:
             raise HTTPException(404, '任务不存在')
-        return {'task': rows[0], 'archive_path': archive_path(rows[0])}
+        return {'task': public_task(rows[0]), 'archive_path': archive_path(rows[0])}
 
     @app.post('/api/v1/tasks/{identifier}/confirm')
     def confirm_history(identifier: str, body: HistoryConfirm, _=Depends(admin)):
@@ -316,7 +475,8 @@ def create_app(data_dir=None, run_worker=True, runner=None):
             task = store.confirm_history(identifier, body.choice)
         except ValueError as exc:
             raise HTTPException(409, str(exc)) from None
-        return {'task': task, 'archive_path': archive_path(task)}
+        worker.wake('slow')
+        return {'task': public_task(task), 'archive_path': archive_path(task)}
 
     @app.post('/api/v1/tasks/{identifier}/{action}')
     def task_action(identifier: str, action: str, _=Depends(admin)):
@@ -325,6 +485,7 @@ def create_app(data_dir=None, run_worker=True, runner=None):
                 raise HTTPException(409, '该任务已结束或不存在')
         elif action == 'retry':
             store.retry(identifier)
+            worker.wake()
         elif action == 'delete':
             try:
                 removed = store.delete_task(identifier)
@@ -337,8 +498,11 @@ def create_app(data_dir=None, run_worker=True, runner=None):
         return {'ok': True}
 
     @app.get('/api/v1/bloggers')
-    def bloggers(featured: bool = False, q: str = Query(default='', max_length=200), user: str = '', _=Depends(admin)):
-        return list_bloggers(store, q=q, user=user, featured=featured)
+    def bloggers(featured: bool = False, q: str = Query(default='', max_length=200), user: str = '',
+                 sort: BloggerSort | None = None, health: BloggerHealth = 'all',
+                 limit: int | None = Query(None, ge=1, le=1000), offset: int = Query(0, ge=0, le=2**63-1),
+                 _=Depends(admin)):
+        return list_bloggers(store, q, user, featured, limit, offset, sort, health)
 
     @app.get('/api/v1/scriptcat/bloggers/{user}')
     def scriptcat_blogger(user: str, _=Depends(identity)):
@@ -349,6 +513,7 @@ def create_app(data_dir=None, run_worker=True, runner=None):
                               t.status active_status,t.task_kind active_kind,t.next_run active_next_run
                               FROM bloggers b LEFT JOIN subscriptions s ON s.user=b.user
                               LEFT JOIN tasks t ON t.id=(SELECT id FROM tasks WHERE user=b.user AND post_id IS NULL
+                                  AND task_kind!='profile_backfill'
                                   AND status IN ('queued','running','retry','awaiting_confirmation')
                                   ORDER BY CASE status WHEN 'running' THEN 0 WHEN 'queued' THEN 1 WHEN 'retry' THEN 2 ELSE 3 END,created,id LIMIT 1)
                               WHERE b.user=?''', (user,))
@@ -362,6 +527,16 @@ def create_app(data_dir=None, run_worker=True, runner=None):
                 'subscription': subscription, 'last_success_at': row['last_success_at'] if row else None,
                 'active_task': active}
 
+    @app.get('/api/v1/scriptcat/posts/status')
+    def scriptcat_posts_status(ids: str = Query(max_length=2599), _=Depends(identity)):
+        identifiers = ids.split(',')
+        if len(identifiers) > 100 or any(not TWEET_ID.fullmatch(i) for i in identifiers):
+            raise ValueError('每次需要 1 至 100 个由逗号分隔的帖子编号')
+        identifiers = list(dict.fromkeys(identifiers))
+        found = {r['id'] for r in store.query(
+            'SELECT id FROM posts WHERE id IN (' + ','.join('?' for _ in identifiers) + ')', identifiers)}
+        return {'saved': [identifier for identifier in identifiers if identifier in found]}
+
     @app.patch('/api/v1/bloggers/{user}')
     def edit_blogger(user: str, body: BloggerEdit, _=Depends(admin)):
         fields = body.model_dump(exclude_none=True)
@@ -371,24 +546,49 @@ def create_app(data_dir=None, run_worker=True, runner=None):
             raise HTTPException(404, '博主不存在')
         return {'ok': True}
 
+    @app.delete('/api/v1/bloggers/{user}')
+    def remove_blogger(user: str, delete_files: bool = False, _=Depends(admin)):
+        if not HANDLE_FOLDER.fullmatch(user):
+            raise ValueError('请输入有效的 X 博主账号')
+        result = delete_archive(store, worker, user=user.lower(), delete_files=delete_files, media_assets=media_assets)
+        if result is None:
+            raise HTTPException(404, '博主不存在')
+        return result
+
     @app.get('/api/v1/avatars/{user}')
-    def avatar(user: str, _=Depends(admin)):
+    def avatar(user: str, request: Request, _=Depends(admin)):
         from .avatars import avatar_file
         path = avatar_file(store, user)
         if path:
-            signature = path.read_bytes()[:12]
-            content_type = ('image/png' if signature.startswith(b'\x89PNG') else 'image/gif' if signature.startswith(b'GIF')
-                            else 'image/webp' if signature.startswith(b'RIFF') else 'image/jpeg')
-            return FileResponse(path, media_type=content_type, headers={'Cache-Control':'private, max-age=86400'})
+            try:
+                with path.open('rb') as stream:
+                    signature = stream.read(12)
+                content_type = ('image/png' if signature.startswith(b'\x89PNG') else 'image/gif' if signature.startswith(b'GIF')
+                                else 'image/webp' if signature.startswith(b'RIFF') else 'image/jpeg')
+                response = cached_file_response(request, path, media_type=content_type, cache_control='private, max-age=86400')
+            except FileNotFoundError:
+                pass
+            else:
+                request.state.archive_cached = True
+                return response
         # The initial remains usable when an account has no readable avatar.
         svg = f'<svg xmlns="http://www.w3.org/2000/svg" width="80" height="80"><rect width="80" height="80" rx="40" fill="#e8f5fd"/><text x="40" y="53" text-anchor="middle" font-family="sans-serif" font-size="36" fill="#1d6eaa">{user[0].upper()}</text></svg>'
-        return Response(svg, media_type='image/svg+xml', headers={'Cache-Control':'private, max-age=300'})
+        response = cached_bytes_response(request, svg.encode(), media_type='image/svg+xml', cache_control='private, max-age=300')
+        request.state.archive_cached = True
+        return response
 
     @app.get('/api/v1/subscriptions')
-    def subscriptions(_=Depends(admin)):
-        return {'items': store.query('''SELECT s.*,COALESCE(b.featured,0) featured,
-                       COALESCE(NULLIF(b.display_name,''),s.user) display_name
-                       FROM subscriptions s LEFT JOIN bloggers b ON b.user=s.user ORDER BY s.user''')}
+    def subscriptions(q: str = Query(default='', max_length=200), sort: BloggerSort | None = None,
+                      health: BloggerHealth = 'all', limit: int | None = Query(None, ge=1, le=1000),
+                      offset: int = Query(0, ge=0, le=2**63-1), _=Depends(admin)):
+        return list_bloggers(store, q=q, limit=limit, offset=offset, sort=sort, health=health, subscriptions=True)
+
+    @app.post('/api/v1/subscriptions/bulk')
+    def bulk_subscriptions(body: SubscriptionBulk, _=Depends(admin)):
+        result = store.bulk_subscriptions(body.action, body.users, body.schedule)
+        if body.action == 'update_now':
+            worker.wake()
+        return result
 
     @app.patch('/api/v1/subscriptions/{user}')
     def edit_subscription(user: str, body: SubscriptionEdit, _=Depends(admin)):
@@ -416,12 +616,18 @@ def create_app(data_dir=None, run_worker=True, runner=None):
         store.execute('DELETE FROM clients WHERE id=?', (identifier,))
         return {'ok': True}
 
-    @app.put('/api/v1/connection/password')
-    def set_connection_password(body: Password, _=Depends(admin)):
-        salt = secrets.token_hex(16)
-        store.set_setting('connection_password', {'salt': salt, 'hash': password_hash(body.password.get_secret_value(), salt)})
+    def save_connection_password(password):
+        if password is None:
+            store.execute("DELETE FROM settings WHERE key='connection_password'")
+        else:
+            salt = secrets.token_hex(16)
+            store.set_setting('connection_password', {'salt': salt, 'hash': password_hash(password, salt)})
         with connection_lock:
             connection_failures.clear()
+
+    @app.put('/api/v1/connection/password')
+    def set_connection_password(body: Password, _=Depends(admin)):
+        save_connection_password(body.password.get_secret_value())
         return {'ok': True}
 
     @app.get('/api/v1/connection/check')
@@ -433,15 +639,14 @@ def create_app(data_dir=None, run_worker=True, runner=None):
     @app.get('/api/v1/settings')
     def settings(_=Depends(admin)):
         import gallery_dl.version
-        return {'cookie_configured': bool(store.setting('x_cookies')),
+        return {'cookie_configured': account_pool.primary_configured(),
                 'connection_password_configured': bool(store.setting('connection_password')),
                 'proxy_configured': bool(store.setting('x_proxy')),
                 'legacy_attached': bool(store.legacy),
                 'default_schedule': store.setting('default_schedule', 'quarterly'),
                 'engine_version': gallery_dl.version.__version__, 'data_dir': str(store.root)}
 
-    @app.put('/api/v1/settings')
-    def save_settings(body: SettingsEdit, _=Depends(admin)):
+    def apply_settings(body, *, write_schedule=True, timeout_minutes=None):
         cookies = None
         proxy = None
         if body.clear_cookies:
@@ -452,38 +657,184 @@ def create_app(data_dir=None, run_worker=True, runner=None):
             proxy = ''
         elif body.x_proxy and body.x_proxy.get_secret_value().strip():
             proxy = body.x_proxy.get_secret_value().strip()
-            try:
-                parsed = urlsplit(proxy)
-                port = parsed.port
-                valid = (parsed.scheme in ('http', 'https') and parsed.hostname
-                         and (port is None or 1 <= port <= 65535) and parsed.path in ('', '/')
-                         and not parsed.query and not parsed.fragment and not any(c.isspace() for c in proxy))
-            except ValueError:
-                valid = False
-            if not valid:
-                raise ValueError('代理地址需要有效的 HTTP / HTTPS 根地址和端口')
+            validate_proxy(proxy)
         # Validate everything before persisting any settings.
         with store.connect() as db:
             import json
-            values = {'default_schedule': body.default_schedule}
-            if cookies is not None:
-                values['x_cookies'] = cookies
+            values = {'default_schedule': body.default_schedule} if write_schedule else {}
             if proxy is not None:
                 values['x_proxy'] = proxy
+            if timeout_minutes is not None:
+                values['timeout_minutes'] = timeout_minutes
             for key, value in values.items():
                 db.execute('INSERT INTO settings VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value', (key, json.dumps(value)))
             if cookies is not None:
+                account_pool.sync_primary_cookies(db, cookies)
                 db.execute("DELETE FROM settings WHERE key='x_rate_limit_until'")
                 db.execute("""UPDATE tasks SET cooldown_until=0,cooldown_scope='',cooldown_reason='',next_run=MIN(next_run,?)
-                              WHERE cooldown_scope='shared'""", (time.time(),))
-                db.execute("INSERT INTO settings VALUES ('x_cookie_revision','1') ON CONFLICT(key) DO UPDATE SET value=CAST(value AS INTEGER)+1")
+                              WHERE cooldown_scope='shared' AND account_id IS NULL""", (time.time(),))
+        if cookies is not None:
+            worker.wake()
+
+    @app.put('/api/v1/settings')
+    def save_settings(body: SettingsEdit, _=Depends(admin)):
+        apply_settings(body)
         return {'ok': True}
+
+    def settings_group(group):
+        label, _, fields = SETTINGS_GROUPS[group]
+        if group == 'accounts':
+            values = {'cookie_configured': account_pool.primary_configured(), 'items': account_pool.list_accounts()}
+        elif group == 'capture':
+            import gallery_dl.version
+            values = {'proxy_configured': bool(store.setting('x_proxy')), 'timeout_minutes': store.setting('timeout_minutes', 0),
+                      'engine_version': gallery_dl.version.__version__}
+        elif group == 'schedule':
+            with store.connect() as db:
+                deadline = cooldown_until(db)
+            values = {'default_schedule': store.setting('default_schedule', 'quarterly'),
+                      'timezone': 'Asia/Shanghai', 'work_window': {'start': '08:00', 'end': '18:00'},
+                      'cooldown_until': deadline}
+        elif group == 'ai':
+            connections = analysis_bridge.list_connections()
+            preferred = store.setting('default_analysis_connection_id', '')
+            values = {'default_connection_id': preferred if any(row['id'] == preferred for row in connections) else '',
+                      'connection_count': len(connections)}
+        elif group == 'scriptcat':
+            values = {'connection_password_configured': bool(store.setting('connection_password'))}
+        elif group == 'storage':
+            values = {'legacy_attached': bool(store.legacy), 'data_dir': str(store.root),
+                      'backup_retention': backup_service.retain}
+        else:
+            values = {'theme': store.setting('appearance_theme', 'system')}
+        return {'group': group, 'label': label, 'fields': list(fields), 'values': values}
+
+    @app.get('/api/v1/settings/groups')
+    def list_settings_groups(q: str = Query('', max_length=200), _=Depends(admin)):
+        terms = q.casefold().split()
+        return {'items': [settings_group(group) for group, (label, keywords, fields) in SETTINGS_GROUPS.items()
+                          if all(term in ' '.join((group, label, keywords, *fields)).casefold() for term in terms)]}
+
+    @app.get('/api/v1/settings/groups/{group}')
+    def get_settings_group(group: SettingsGroup, _=Depends(admin)):
+        return settings_group(group)
+
+    @app.patch('/api/v1/settings/groups/{group}')
+    def edit_settings_group(group: SettingsGroup, body: SettingsGroupEdit, _=Depends(admin)):
+        fields = body.model_fields_set
+        if fields - set(SETTINGS_GROUPS[group][2]) or any(getattr(body, key) is None for key in fields):
+            raise HTTPException(422, '设置字段不属于分组或值无效')
+        if not fields:
+            return settings_group(group)
+        if group in ('accounts', 'capture', 'schedule'):
+            settings_fields = fields & SettingsEdit.model_fields.keys()
+            values = SettingsEdit(**{key: getattr(body, key) for key in settings_fields})
+            apply_settings(values, write_schedule='default_schedule' in fields, timeout_minutes=body.timeout_minutes)
+        elif group == 'ai':
+            if body.default_connection_id:
+                analysis_bridge.get_connection(body.default_connection_id)
+            store.set_setting('default_analysis_connection_id', body.default_connection_id)
+        elif group == 'scriptcat':
+            if body.password and body.clear_password:
+                raise HTTPException(422, '不能同时设置和清除连接密码')
+            if body.clear_password or body.password:
+                save_connection_password(body.password.get_secret_value() if body.password else None)
+        elif group == 'storage':
+            with backup_service._state_lock:
+                store.set_setting('backup_retention', body.backup_retention)
+                backup_service.retain = body.backup_retention
+        elif group == 'appearance':
+            store.set_setting('appearance_theme', body.theme)
+        return settings_group(group)
+
+    @app.post('/api/v1/settings/test-connection')
+    def test_connection(body: ConnectionTest, _=Depends(admin)):
+        draft_cookie = body.cookies.get_secret_value() if body.cookies is not None else ''
+        draft_proxy = body.x_proxy.get_secret_value().strip() if body.x_proxy is not None else ''
+        cookies = parse_cookies(draft_cookie) if draft_cookie.strip() else store.setting('x_cookies', {})
+        if isinstance(cookies, dict) and cookies.get('ct0') == '':
+            cookies = {key: value for key, value in cookies.items() if key != 'ct0'}
+        proxy = draft_proxy or (store.setting('x_proxy') if body.use_saved_proxy else None) or None
+        parsed = validate_proxy(proxy) if proxy else None
+        if cookies and (not isinstance(cookies, dict) or not cookies.get('auth_token') or
+                        any(k not in ('auth_token', 'ct0') or not isinstance(v, str) or
+                            not re.fullmatch(r'[\x21\x23-\x2b\x2d-\x3a\x3c-\x5b\x5d-\x7e]+', v)
+                            for k, v in cookies.items())):
+            raise ValueError('Cookie 格式无效，请检查 auth_token 和 ct0')
+        status, name, elapsed = None, None, 0
+        timed_out = False
+        if cookies or proxy:
+            if not probe_slots.acquire(blocking=False):
+                raise HTTPException(429, '连接测试正在进行中，请稍候')
+            start = time.monotonic()
+            try:
+                status, name = engine.probe_x_connection(cookies or {}, proxy)
+            except TimeoutError:
+                timed_out = True
+            except Exception:
+                # Network and JSON exceptions may contain credentials or raw upstream content.
+                pass
+            finally:
+                probe_slots.release()
+            elapsed = int((time.monotonic() - start) * 1000)
+        authenticated = bool(status == 200 and cookies and isinstance(name, str) and HANDLE_FOLDER.fullmatch(name))
+        secrets_used = list(cookies.values()) if cookies else []
+        if parsed:
+            secrets_used.extend(unquote(value) for value in (parsed.username, parsed.password) if value)
+        public_name = name if authenticated and not any(
+            value == name or (len(value) >= 4 and value in name) for value in secrets_used) else None
+        reachable = status in (200, 401, 403)
+        if authenticated:
+            message = '已连接 X，Cookie 登录有效'
+        elif not cookies and proxy and reachable:
+            message = '代理可访问 X，未配置 Cookie'
+        elif status == 429:
+            message = 'X 请求限流，请稍后再试'
+        elif status in (401, 403) or (status == 200 and cookies):
+            message = '未能验证 X 登录，请检查 Cookie 或账号访问状态'
+        elif not cookies and not proxy:
+            message = '请先填写 X Cookie 或代理'
+        elif timed_out:
+            message = '连接测试超时，请检查网络或代理后重试'
+        else:
+            message = '无法连接 X，请检查网络或代理'
+        return {'ok': authenticated or (not cookies and bool(proxy) and reachable), 'proxy_configured': bool(proxy),
+                'cookie_configured': bool(cookies), 'authenticated': authenticated, 'screen_name': public_name,
+                'latency_ms': elapsed, 'message': message}
+
+    @app.get('/api/v1/tags')
+    def tags(favorite: bool = False, user: str = '', limit: int = Query(100, ge=1, le=1000), _=Depends(admin)):
+        return list_tags(store, favorite, user, limit)
+
+    @app.get('/api/v1/storage/summary')
+    def storage(_=Depends(admin)):
+        return storage_summary(store)
 
     @app.get('/api/v1/posts')
     def posts(q: str = '', user: str = '', post: str = '', favorite: bool = False,
-              tag: str = '', kind: str = '', limit: int = 30, offset: int = 0,
-              order: Literal['random','timeline','oldest'] = 'random', seed: str = '', snapshot: float = 0, _=Depends(admin)):
-        return list_posts(store, q, user, post, favorite, tag, kind, limit, offset, order, seed, snapshot)
+              tag: str = '', kind: Literal['', 'image', 'video', 'text'] = '', limit: int = 30, offset: int = 0,
+              order: Literal['random','timeline','oldest'] | None = None, seed: str = '', snapshot: float = 0,
+              has_note: bool = False, date_from: str = '', date_to: str = '',
+              tags: str = Query(default='', max_length=1000), include_bloggers: bool = True,
+              orientation: Literal['', 'landscape', 'portrait', 'square'] = '', min_duration: float | None = None,
+              max_duration: float | None = None, min_size: int | None = None,
+              view: Literal['', 'all', 'profile', 'long_quote', 'images'] = '', include_replies: bool = False,
+              post_kinds: str = Query('', max_length=100), tags_mode: Literal['any', 'all'] = 'any',
+              collection_id: int | None = Query(None, ge=1, le=2**63-1), _=Depends(admin)):
+        order = order or ('timeline' if q.strip() and not seed else 'random')
+        return list_posts(store, q, user, post, favorite, tag, kind, limit, offset, order, seed, snapshot,
+                          has_note=has_note, date_from=date_from, date_to=date_to,
+                          tags=tags, include_bloggers=include_bloggers, orientation=orientation,
+                          min_duration=min_duration, max_duration=max_duration, min_size=min_size,
+                          view=view, include_replies=include_replies, post_kinds=post_kinds, tags_mode=tags_mode,
+                          collection_id=collection_id)
+
+    @app.delete('/api/v1/posts/{identifier}')
+    def remove_post(identifier: str, _=Depends(admin)):
+        result = delete_archive(store, worker, identifier=identifier, delete_files=True, media_assets=media_assets)
+        if result is None:
+            raise HTTPException(404, '帖子不存在')
+        return result
 
     @app.patch('/api/v1/posts/{identifier}')
     def edit_post(identifier: str, body: PostEdit, _=Depends(admin)):
@@ -497,19 +848,63 @@ def create_app(data_dir=None, run_worker=True, runner=None):
             raise HTTPException(404, '帖子不存在')
         return {'ok': True}
 
+    video_path, video_alias = '/api/v1/media/videos', '/api/v1/media/feed'
+    redesign_router = APIRouter()
+    register_redesign_routes(redesign_router, store, worker, export_manager, analysis_bridge, admin)
+    # Use the profile-aware handlers below instead of registering either legacy video route twice.
+    redesign_router.routes[:] = [route for route in redesign_router.routes if route.path not in (video_path, video_alias)]
+    app.include_router(redesign_router)
+
+    @app.get(video_alias, dependencies=[Depends(admin)])
+    @app.get(video_path, dependencies=[Depends(admin)])
+    def videos(q: str = Query('', max_length=200), user: str = '', favorite: bool = False, tag: str = '',
+               tags: str = Query('', max_length=1000), tags_mode: Literal['any', 'all'] = 'any',
+               has_note: bool = False, date_from: str = '', date_to: str = '',
+               orientation: Literal['', 'landscape', 'portrait', 'square'] = '',
+               min_duration: float | None = None, max_duration: float | None = None, min_size: int | None = None,
+               collection_id: int | None = Query(None, ge=1, le=2**63-1),
+               order: Literal['timeline', 'oldest', 'random'] = 'timeline',
+               seed: str = Query('', max_length=256), cursor: str = Query('', max_length=2048), limit: int = 24,
+               view: str = '', include_replies: bool = False):
+        return list_video_feed(store, q=q, user=user, favorite=favorite, tag=tag, tags=tags, tags_mode=tags_mode,
+                               has_note=has_note, date_from=date_from, date_to=date_to, orientation=orientation,
+                               min_duration=min_duration, max_duration=max_duration, min_size=min_size,
+                               collection_id=collection_id, order=order, seed=seed, cursor=cursor, limit=limit,
+                               view=view, include_replies=include_replies)
+
     @app.get('/api/v1/media/{identifier}')
-    def media_file(identifier: int, download: bool = False, _=Depends(admin)):
+    def media_file(identifier: int, request: Request, download: bool = False, _=Depends(admin)):
         rows = store.query('SELECT path FROM media WHERE id=?', (identifier,))
         if not rows:
             raise HTTPException(404, '媒体不存在')
         try:
             path = safe_file(store, rows[0]['path'])
-        except ValueError:
-            raise HTTPException(404, '媒体文件不存在，请检查存储卷')
-        return FileResponse(path, filename=path.name if download else None,
-                            headers={'Cache-Control': 'private, max-age=3600'})
+            response = cached_file_response(request, path, filename=path.name if download else None)
+        except (ValueError, FileNotFoundError, NotADirectoryError):
+            raise HTTPException(404, '媒体文件不存在，请检查存储卷') from None
+        request.state.archive_cached = True
+        return response
+
+    @app.get('/api/v1/media/{identifier}/thumb')
+    def thumbnail(identifier: int, request: Request, _=Depends(admin)):
+        try:
+            path = media_assets.get_thumbnail(identifier)
+            if path is None:
+                raise HTTPException(404, '缩略图不可用')
+            response = cached_file_response(request, path, media_type='image/webp', content_etag=True)
+        except ThumbBusyError as exc:
+            return JSONResponse({'error': '缩略图生成繁忙，请稍后重试'}, status_code=503,
+                                headers={'Retry-After': str(exc.retry_after)})
+        except (FileNotFoundError, NotADirectoryError):
+            raise HTTPException(404, '缩略图不可用') from None
+        request.state.archive_cached = True
+        return response
 
     register_sharing(app, store, admin, public_origin)
+    register_maintenance_routes(app, maintenance_service, admin)
+    register_account_routes(app, account_pool, admin, lambda cookies, proxy: engine.probe_x_connection(cookies, proxy),
+                            probe_slots=probe_slots)
+    register_backup_routes(app, backup_service, admin)
 
     @app.get('/')
     def index():
@@ -521,7 +916,9 @@ def create_app(data_dir=None, run_worker=True, runner=None):
     @app.get('/static/{filename}')
     def static_file(filename: str):
         if filename not in ('app.js', 'feed.js', 'management.js', 'style.css', 'feed.css', 'management.css',
-                            'viewer.js', 'viewer.css', 'share.js', 'share.css'):
+                            'viewer.js', 'viewer.css', 'share.js', 'share.css',
+                            'profile.js', 'profile.css', 'queue.js', 'queue.css',
+                            'x-theme.css', 'video_player.js', 'export_studio.js'):
             raise HTTPException(404, '文件不存在')
         return FileResponse(STATIC / filename, headers={'Cache-Control': 'no-cache'})
 

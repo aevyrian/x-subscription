@@ -7,47 +7,70 @@
   <meta name="robots" content="noindex,nofollow">
   <title>分享的帖子 · 拾存</title>
   <link rel="icon" href="data:,">
-  <link rel="stylesheet" href="/static/share.css?v=20261129">
-  <link rel="stylesheet" href="/static/viewer.css?v=20261129">
-  <script src="/static/viewer.js?v=20261129" defer></script>
-  <script src="/static/share.js?v=20261129" defer></script>
+  <link rel="stylesheet" href="/static/share.css?v=20261129v2">
+  <link rel="stylesheet" href="/static/viewer.css?v=20261129v2">
+  <script src="/static/viewer.js?v=20261129v2" defer></script>
+  <script src="/static/share.js?v=20261129v2" defer></script>
 </head>
 <body>
   <header class="share-masthead">
     <div class="share-frame share-brand">
-      <svg aria-hidden="true" width="32" height="32" viewBox="0 0 32 32" fill="none">
+      <svg class="share-mark" aria-hidden="true" width="32" height="32" viewBox="0 0 32 32" fill="none">
         <rect width="32" height="32" rx="9" fill="#5145a5"/>
         <rect x="7" y="10" width="12" height="16" rx="2" transform="rotate(-11 13 18)" stroke="#fff" opacity=".72" stroke-width="1.6"/>
         <rect x="11" y="7" width="12" height="16" rx="2" transform="rotate(9 17 15)" fill="#5145a5" stroke="#fff" stroke-width="1.6"/>
       </svg>
-      <strong>拾存</strong><span class="share-section-name">帖子分享</span>
+      <strong>拾存</strong>
+      <span class="share-section-name">帖子分享</span>
     </div>
   </header>
-  <main class="share-frame">
+  <main class="share-frame share-main">
     <p id="share-status" role="status">正在读取帖子…</p>
     <article id="shared-post" aria-labelledby="shared-name" hidden>
       <header class="shared-author">
         <span class="shared-avatar" aria-hidden="true"></span>
         <div class="shared-identity">
           <h1 id="shared-name"></h1>
-          <div class="shared-meta"><span id="shared-handle"></span><span id="shared-date" hidden></span></div>
+          <div class="shared-meta">
+            <span id="shared-handle"></span>
+            <time id="shared-date" hidden></time>
+          </div>
         </div>
-        <a class="shared-source" target="_blank" rel="noopener noreferrer">
+        <a class="shared-source" target="_blank" rel="noopener noreferrer" hidden>
           X 原帖
-          <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 12 12 4M4.5 4h7.5v7.5"/></svg>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 18 18 6M9 6h9v9"/></svg>
         </a>
       </header>
       <p id="shared-text" hidden></p>
-      <div id="shared-media"></div>
+      <section class="shared-gallery" aria-label="媒体附件" hidden>
+        <div class="shared-gallery-heading">
+          <h2>媒体附件</h2>
+          <span id="shared-media-count"></span>
+        </div>
+        <div id="shared-media"></div>
+      </section>
     </article>
   </main>
   <template id="shared-attachment">
-    <figure>
-      <div class="shared-preview"></div>
+    <figure class="shared-attachment">
+      <div class="shared-preview">
+        <button class="shared-image" type="button" hidden>
+          <img decoding="async" alt="">
+          <span class="shared-enlarge" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><path d="M8 4H4v4m12-4h4v4M4 16v4h4m12-4v4h-4"/></svg>
+          </span>
+        </button>
+        <video controls playsinline hidden></video>
+        <button class="shared-expand shared-enlarge" type="button" hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 4H4v4m12-4h4v4M4 16v4h4m12-4v4h-4"/></svg>
+        </button>
+      </div>
       <figcaption>
         <span class="shared-position"></span>
-        <button class="shared-expand" type="button">放大查看</button>
-        <a class="shared-download" download>下载原文件</a>
+        <a class="shared-download" download>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-4-4 4 4 4-4M4 16v4h16v-4"/></svg>
+          下载原文件
+        </a>
       </figcaption>
     </figure>
   </template>

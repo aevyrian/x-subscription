@@ -3,6 +3,7 @@ import json
 import subprocess
 import tempfile
 import threading
+import time
 import unittest
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -115,13 +116,19 @@ class EngineTests(unittest.TestCase):
         source.mkdir()
         for name in ('first.jpg', 'second.jpg'):
             (source / name).write_bytes(b'local-progress-fixture')
-        saved = threading.Event()
-        observed = []
+        scan_parsed = threading.Event()
+        initial_poll_done = threading.Event()
+        live_progress = threading.Event()
+        second_file_released = []
 
         class SlowHandler(QuietHandler):
             def do_GET(self):
+                if self.path == '/first.jpg' and not initial_poll_done.wait(30):
+                    self.send_error(504, 'Initial progress poll did not finish')
+                    return
                 if self.path == '/second.jpg':
-                    observed.append(saved.wait(3))
+                    # The timeout is only a deadlock guard if live reporting breaks.
+                    second_file_released.append(live_progress.wait(30))
                 super().do_GET()
 
         server = ThreadingHTTPServer(('127.0.0.1', 0), functools.partial(SlowHandler, directory=str(source)))
@@ -134,17 +141,57 @@ class EngineTests(unittest.TestCase):
             self.store.set_setting('x_cookies', {'auth_token': 'test-only'})
             engine = Engine(self.store)
             config = engine.config(job)
+            config['downloader']['http'].update(timeout=60, retries=0)
             config['extractor']['filename'] = '{filename}.{extension}'
             config['extractor']['keywords'] = {'tweet_id': 123, 'author': {'name': 'example'}}
             spawn = subprocess.Popen
+            process = None
 
             def two_files(command, **kwargs):
-                return spawn([*command, f'http://127.0.0.1:{server.server_port}/second.jpg'], **kwargs)
+                nonlocal process
+                if not isinstance(command, (list, tuple)) or not command or command[-1] != job['url']:
+                    return spawn(command, **kwargs)
+                process = spawn([*command, f'http://127.0.0.1:{server.server_port}/second.jpg'], **kwargs)
+                readline = process.stdout.readline
+                scan_seen = False
 
-            with patch.object(engine, 'config', return_value=config), patch('xarchive.engine.subprocess.Popen', side_effect=two_files):
-                engine(job, lambda: False, lambda n: saved.set() if n else None)
-            self.assertEqual(observed, [True], 'Saved progress must be visible while the next file is still downloading')
+                def read_progress(limit):
+                    nonlocal scan_seen
+                    if scan_seen:
+                        scan_parsed.set()  # The reader processed the previous line before asking for another.
+                    line = readline(limit)
+                    scan_seen = line.startswith('XARCHIVE_POST ')
+                    return line
+
+                process.stdout.readline = read_progress
+                return process
+
+            def wait_for_scan_then_read_clock():
+                self.assertTrue(scan_parsed.wait(30), 'Child did not send the initial scan marker')
+                return time.monotonic()
+
+            def after_poll(interval):
+                initial_poll_done.set()
+                time.sleep(interval)
+
+            def report_progress(n):
+                if n > 0 and process.poll() is None:
+                    live_progress.set()
+
+            # Keep SQLite's WAL sidecars in place while the separate child checks its paths.
+            with self.store.connect() as db:
+                db.execute('SELECT 1 FROM tasks').fetchone()
+                with (patch.object(engine, 'config', return_value=config),
+                      patch('xarchive.engine.subprocess.Popen', side_effect=two_files),
+                      patch('xarchive.engine.time', wraps=time) as clock):
+                    clock.monotonic.side_effect = wait_for_scan_then_read_clock
+                    clock.sleep.side_effect = after_poll
+                    engine(job, lambda: False, report_progress)
+            self.assertEqual(second_file_released, [True],
+                             'Saved progress must be visible before the child exits and the second file is released')
         finally:
+            initial_poll_done.set()
+            live_progress.set()
             server.shutdown()
             server.server_close()
             thread.join()

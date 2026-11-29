@@ -106,13 +106,14 @@ class WorkerReliabilityTests(unittest.TestCase):
         worker = Worker(self.store)
         healthy = getattr(worker, 'healthy', lambda: True)
         self.assertFalse(healthy())
-        worker.thread = threading.current_thread()
-        worker.last_tick = 0
+        worker.threads = dict.fromkeys(('fast', 'slow'), threading.current_thread())
+        worker.last_tick = dict.fromkeys(('fast', 'slow'), 0)
         with patch('xarchive.worker.time.monotonic', return_value=120):
             self.assertTrue(healthy())
         with patch('xarchive.worker.time.monotonic', return_value=600):
             self.assertFalse(healthy())
-            self.assertFalse(worker.interrupted(task['id']))
+            worker.last_tick['slow'] = 600
+            self.assertFalse(worker.interrupted(task['id'], lane='fast'))
             self.assertTrue(healthy())
 
 
