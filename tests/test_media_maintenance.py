@@ -76,7 +76,7 @@ class MaintenanceTests(unittest.TestCase):
     def setUp(self):
         from xarchive import media_maintenance
         self.maintenance = media_maintenance
-        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.store = Store(self.root / 'archive')
         self.store.legacy = None
         self.service = media_maintenance.MaintenanceService(self.store)

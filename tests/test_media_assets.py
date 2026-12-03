@@ -23,7 +23,7 @@ class MediaAssetTest(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        self.root = Path(temp.name)
+        self.root = Path(temp.name).resolve()
         with patch.dict(os.environ, {'XARCHIVE_LEGACY_MEDIA': ''}):
             self.store = Store(self.root / 'data')
         with self.store.connect() as db:
