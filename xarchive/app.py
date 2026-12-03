@@ -1,6 +1,7 @@
 import base64
 import hashlib
 import hmac
+import json
 import math
 import os
 import re
@@ -9,7 +10,7 @@ import sqlite3
 import threading
 import time
 from typing import Literal
-from contextlib import asynccontextmanager
+from contextlib import ExitStack, asynccontextmanager
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
@@ -25,6 +26,7 @@ from .backups import BackupService, register_backup_routes
 from .http_cache import SelectiveGZipMiddleware, cached_bytes_response, cached_file_response
 from .media_assets import MediaAssetService, ThumbBusyError
 from .media_maintenance import MaintenanceService, register_maintenance_routes
+from .library_health import LibraryHealthService, _read_snapshot, register_library_health_routes
 from .ai_bridge import AnalysisBridge, AnalysisError
 from .exports import ExportError, ExportManager
 from .redesign_api import register_redesign_routes
@@ -201,6 +203,7 @@ def create_app(data_dir=None, run_worker=True, runner=None):
 
     maintenance_service = MaintenanceService(store, submit_repair=submit_repair,
                                              scope_guard=worker.hold_download_claims, scoped=True)
+    library_health = LibraryHealthService(store)
     login_lock = threading.Lock()
     failures = {}
     connection_lock = threading.Lock()
@@ -233,6 +236,7 @@ def create_app(data_dir=None, run_worker=True, runner=None):
     app.state.store, app.state.worker = store, worker
     app.state.media_assets, app.state.account_pool = media_assets, account_pool
     app.state.backup_service, app.state.maintenance_service = backup_service, maintenance_service
+    app.state.library_health = library_health
     app.state.task_bulk, app.state.export_manager, app.state.analysis_bridge = task_bulk, export_manager, analysis_bridge
     app.add_middleware(SelectiveGZipMiddleware, compress_index=False)
 
@@ -289,7 +293,7 @@ def create_app(data_dir=None, run_worker=True, runner=None):
             response.headers['X-Robots-Tag'] = 'noindex, nofollow, noarchive'
         return response
 
-    def identity(request: Request):
+    def read_identity(request, query):
         header = request.headers.get('authorization', '')
         if header.startswith('Bearer '):
             token = header[7:]
@@ -302,10 +306,11 @@ def create_app(data_dir=None, run_worker=True, runner=None):
                 except (ValueError, UnicodeError):
                     raise HTTPException(401, '连接密码格式不正确，请重新填写')
             if len(token) <= 256:
-                rows = store.query('SELECT id FROM clients WHERE digest=?', (digest(token),))
+                rows = query('SELECT id FROM clients WHERE digest=?', (digest(token),))
                 if rows:
                     return 'scriptcat:' + rows[0]['id']
-                value = store.setting('connection_password')
+                rows = query('SELECT value FROM settings WHERE key=?', ('connection_password',))
+                value = json.loads(rows[0]['value']) if rows else None
                 if value and len(token) >= 8:
                     address = request.client.host if request.client else ''
                     with connection_lock:
@@ -320,14 +325,37 @@ def create_app(data_dir=None, run_worker=True, runner=None):
             # An invalid explicit password must not fall back to a browser's login cookie.
             raise HTTPException(401, '连接密码不正确或已更改，请重新填写')
         session = request.cookies.get('session', '')
-        if session and len(session) <= 256 and store.query('SELECT 1 FROM sessions WHERE digest=? AND expires>?', (digest(session), time.time())):
+        if session and len(session) <= 256 and query('SELECT 1 FROM sessions WHERE digest=? AND expires>?',
+                                                     (digest(session), time.time())):
             return 'website'
         raise HTTPException(401, '请先登录或填写连接凭据')
 
-    def admin(who=Depends(identity)):
+    def identity(request: Request):
+        return read_identity(request, store.query)
+
+    def require_website(who):
         if who != 'website':
             raise HTTPException(403, '此操作需要网站登录')
         return who
+
+    def admin(who=Depends(identity)):
+        return require_website(who)
+
+    def library_health_admin(request: Request):
+        # A writable auth connection can checkpoint an abandoned WAL before the scan even starts.
+        db = None
+        try:
+            with ExitStack() as stack:
+                def query(sql, args):
+                    nonlocal db
+                    if db is None:
+                        db = stack.enter_context(_read_snapshot(store.path))
+                        db.row_factory = sqlite3.Row
+                    return db.execute(sql, args).fetchall()
+
+                return require_website(read_identity(request, query))
+        except sqlite3.Error:
+            raise HTTPException(503, '暂时无法验证登录，请稍后重试') from None
 
     def session(response, request):
         value = secrets.token_urlsafe(32)
@@ -921,6 +949,7 @@ def create_app(data_dir=None, run_worker=True, runner=None):
 
     register_sharing(app, store, admin, public_origin)
     register_maintenance_routes(app, maintenance_service, admin)
+    register_library_health_routes(app, library_health, library_health_admin)
     register_account_routes(app, account_pool, admin, lambda cookies, proxy: engine.probe_x_connection(cookies, proxy),
                             probe_slots=probe_slots)
     register_backup_routes(app, backup_service, admin)

@@ -625,6 +625,7 @@ function showManagementDelete(user){
 }
 async function handleManagementAction(button){
   const {action,user}=button.dataset;
+  if(action==='management-library-health')return openLibraryHealth();
   const tool=action?.match(/^management-(accounts|maintenance|backups)-(.+)$/);
   if(tool)return runManagementTool(tool[1],tool[2],button.dataset);
   if(action==='management-delete-blogger')return showManagementDelete(user);
@@ -854,6 +855,7 @@ const managementToolViews=new Map();
 function managementToolPanel(kind,title,description){
   return `<section id="management-${kind}" class="settings-body management-tool" aria-labelledby="management-${kind}-title" tabindex="-1">
     <h3 id="management-${kind}-title">${title}</h3><p class="field-help">${description}</p>
+    ${kind==='maintenance'?'<div class="management-tool-actions"><button type="button" data-action="management-library-health">只读资料库巡检</button></div>':''}
     <div id="management-${kind}-content"><p class="field-help" role="status">正在读取…</p></div>
     <p id="management-${kind}-status" class="management-tool-status" role="status"></p></section>`;
 }
@@ -976,6 +978,143 @@ async function managementAccountAction(view,operation,{id}){
   }
 }
 
+const libraryHealthPath='/maintenance/library-health';
+const libraryHealthKinds={missing:'缺失文件',zero:'零字节文件',orphan:'未索引候选',invalid:'无效引用'};
+const libraryHealthSources={downloads:'新下载',legacy:'旧归档'};
+const libraryHealthReasons={
+  not_configured:'未配置', root_unavailable:'目录不可访问', legacy_unverified:'旧卷未挂载、已断开或无法验活',
+  active_authors:'跳过正在下载的作者', active_scope_unknown:'当前无法确认活跃下载范围',
+  unsafe_scope:'范围不安全', mount_status_unavailable:'无法确认挂载边界', root_changed:'目录已切换',
+  inventory_changed:'文件在检查中变化', index_changed:'数据库在检查中变化',
+  hardlinks_skipped:'跳过无法证实的硬链接', links_skipped:'跳过链接或重解析点', alias_unverified:'存在无法核实的别名或无效路径',
+  inventory_unavailable:'无法完整读取文件目录', reference_unavailable:'部分引用无法读取', reference_limit:'达到引用上限',
+  entry_limit:'达到遍历上限', candidate_limit:'达到候选上限', time_limit:'达到时限',
+};
+let libraryHealthDialog;
+
+function renderLibraryHealth(data){
+  if(!data||data.status==='running')return '<p role="status">正在只读巡检…关闭窗口不会中断后台检查。</p><progress class="management-tool-progress" aria-label="巡检进行中"></progress>';
+  const restart='<button type="button" data-library-health="start">重新巡检</button>';
+  if(data.status!=='completed'||!data.report)return `<p class="error" role="status">巡检未完成，请重试。</p><div class="management-tool-actions">${restart}</div>`;
+  const {roots={},issues=[],truncated,samples_omitted,references_checked,files_checked,duration_ms}=data.report;
+  const coverages=Object.entries(libraryHealthSources).map(([key,label])=>{
+    const scope=roots[key],reason=(scope?.reasons||[]).map(value=>libraryHealthReasons[value]||'范围不确定').join('、');
+    const cover=scope?.coverage==='complete'?'已查完':scope?.coverage==='partial'?'部分检查':'已跳过';
+    return `<li>${label} · ${cover}${reason?`（${reason}）`:''}</li>`;
+  }).join('');
+  const cards=Object.entries(libraryHealthKinds).map(([kind,label])=>`<div><dt>${label}</dt>${Object.entries(libraryHealthSources).map(([key,source])=>{
+    const scope=roots[key],value=scope?.counts?.[kind];
+    const count=value==null?'未判定':managementCount(value)+(scope.coverage==='complete'?'':'（仅已查范围）');
+    return `<dd>${source} ${count}</dd>`;
+  }).join('')}</div>`).join('');
+  const details=Object.entries(libraryHealthKinds).map(([kind,label])=>{
+    const examples=issues.filter(row=>row.kind===kind);
+    return examples.length?`<details class="library-health-details"><summary>${label} · ${managementCount(examples.length)} 条样例</summary><ol>${examples.map(row=>
+      `<li>${libraryHealthSources[row.source]||'储存卷'} · ${row.path?`<code>${esc(row.path)}</code>`:'路径不显示'}${row.media_id!=null?` · 媒体 #${esc(row.media_id)}`:''}</li>`).join('')}</ol></details>`:'';
+  }).join('');
+  return `<p role="status">已检查 ${managementCount(references_checked)} 条引用、${managementCount(files_checked)} 个磁盘媒体，耗时 ${(managementNumber(duration_ms)/1000).toFixed(2)} 秒。</p>
+    <ul class="field-help">${coverages}</ul><dl class="library-health-summary">${cards}</dl>
+    ${truncated?'<p class="field-help">达到扫描限制，所示计数仅代表部分范围，“未判定”不等于零。</p>':''}
+    ${samples_omitted?'<p class="field-help">问题样例有限，未全部列出。</p>':''}
+    <p class="field-help">未索引文件是待复核候选，不能据此删除。本报告不检查视频或图片内容。</p>${details}
+    <div class="management-tool-actions">${restart}<button type="button" data-library-health="copy">复制报告</button>
+    <button type="button" data-library-health="export">下载 JSON</button></div>`;
+}
+
+function libraryHealthCurrent(view){
+  return libraryHealthDialog===view&&view.dialog.open&&!view.abort.signal.aborted;
+}
+async function loadLibraryHealth(view,method='GET',startIfIdle=false){
+  if(!libraryHealthCurrent(view)||view.pending)return;
+  const {abort,content}=view;
+  clearTimeout(view.timer);
+  view.pending=true;
+  try{
+    let data=await api(libraryHealthPath,method,undefined,abort.signal);
+    if(!libraryHealthCurrent(view))return;
+    if(data?.status==='idle'&&startIfIdle)data=await api(libraryHealthPath,'POST',undefined,abort.signal);
+    if(!libraryHealthCurrent(view))return;
+    view.report=data?.status==='completed'?data.report:null;
+    content.innerHTML=renderLibraryHealth(data);
+    if(data?.status==='running')view.timer=setTimeout(()=>loadLibraryHealth(view),1000);
+  }catch(error){
+    if(libraryHealthCurrent(view)&&error.name!=='AbortError'){
+      view.report=null;
+      content.innerHTML='<p class="error" role="alert">未完成读取，请重试。</p><button type="button" data-library-health="retry">重试</button>';
+    }
+  }finally{
+    view.pending=false;
+  }
+}
+
+function openLibraryHealth(){
+  if(libraryHealthDialog?.dialog.open)return;
+  const dialog=document.createElement('dialog'),abort=new AbortController(),routeSignal=routeController?.signal;
+  dialog.className='library-health-dialog';
+  dialog.setAttribute('aria-labelledby','library-health-title');
+  dialog.innerHTML=`<div class="dialog-heading"><h2 id="library-health-title">只读资料库巡检</h2><button type="button" data-library-health="close" autofocus>关闭</button></div>
+    <div data-library-health-content>${renderLibraryHealth(null)}</div><p class="field-help" data-library-health-message role="status"></p>`;
+  const view={dialog,abort,content:dialog.querySelector('[data-library-health-content]')};
+  libraryHealthDialog=view;
+  const stop=()=>{clearTimeout(view.timer);abort.abort();};
+  const close=()=>{stop();if(dialog.open)dialog.close();};
+  routeSignal?.addEventListener('abort',close,{once:true});
+  dialog.addEventListener('cancel',stop,{once:true});
+  dialog.addEventListener('close',()=>{
+    stop();routeSignal?.removeEventListener('abort',close);
+    if(libraryHealthDialog===view)libraryHealthDialog=null;
+    dialog.remove();
+  },{once:true});
+  dialog.onclick=event=>{
+    const action=event.target.closest('[data-library-health]')?.dataset.libraryHealth;
+    if(action==='close')close();
+    else if(action)runLibraryHealthAction(action);
+  };
+  document.body.append(dialog);
+  dialog.showModal();
+  return loadLibraryHealth(view,'GET',true);
+}
+
+async function runLibraryHealthAction(action){
+  const view=libraryHealthDialog;
+  if(!view||!libraryHealthCurrent(view)||view.pending)return;
+  const note=view.dialog.querySelector('[data-library-health-message]');
+  if(action==='start'||action==='retry'){
+    view.report=null;
+    note.textContent='';
+    view.content.innerHTML=renderLibraryHealth(null);
+    return loadLibraryHealth(view,action==='start'?'POST':'GET',action==='retry');
+  }
+  if(!view.report)return;
+  const text=JSON.stringify(view.report,null,2);
+  if(action==='copy'){
+    try{
+      await navigator.clipboard.writeText(text);
+      if(libraryHealthCurrent(view))note.textContent='已复制本次报告。';
+    }catch{
+      if(!libraryHealthCurrent(view))return;
+      // The private site can run on plain HTTP, where navigator.clipboard is unavailable.
+      const active=document.activeElement,field=document.createElement('textarea');
+      field.readOnly=true;field.value=text;
+      field.setAttribute('aria-label','巡检报告文本');
+      view.dialog.append(field);field.select();
+      let copied=false;
+      try{copied=document.execCommand?.('copy')===true;}catch{}
+      field.remove();active?.focus({preventScroll:true});
+      note.textContent=copied?'已复制本次报告。':'无法访问剪贴板，请下载 JSON。';
+    }
+  }else if(action==='export'){
+    const url=URL.createObjectURL(new Blob([text],{type:'application/json'})),link=document.createElement('a');
+    try{
+      link.href=url;link.download='xarchive-library-health.json';
+      document.body.append(link);link.click();
+      note.textContent='已发起本地下载。';
+    }finally{
+      link.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
+    }
+  }
+}
+
 function managementRepairIds(report){
   return (report.anomalies||[]).filter(item=>item.source==='downloads'&&['missing','zero','corrupt'].includes(item.status)).map(item=>item.media_id);
 }
@@ -1090,7 +1229,7 @@ const managementSettingsFields={
   schedule:[['default-schedule','默认追更周期','schedule 订阅 更新频率 季度 每周 月更 年更 暂停'],['schedule-window','自动工作窗口','window 时区 北京时间 开始 结束'],['schedule-cooldown','限流与冷却','rate limit cooldown 重试 等待']],
   ai:[['export-template','默认导出模板','template 档案 Markdown JSONL 格式 zip'],['export-token-budget','每卷 Token 预算','token 分卷 上下文 预留 32K'],['analysis-connections','分析端口','Webhook OpenAI API 密钥 模型 endpoint 测试连接 连接管理']],
   scriptcat:[['server-origin','安装脚本与站点地址','ScriptCat 脚本猫 安装 更新 地址 内网 公网'],['connection-password','ScriptCat 连接密码','password 密码 修改 清空 验证'],['scriptcat-clients','旧客户端令牌','token 客户端 撤销 连接']],
-  storage:[['management-library-stats','资料库统计','library 归档 帖子 博主 计划'],['management-storage','媒体空间与排行','storage 体积 容量 硬盘 Top 20'],['storage-legacy','新旧媒体卷','legacy 挂载 只读 下载卷'],['management-maintenance','媒体巡检、修复与去重','scan 巡检 快速 深度 零字节 坏文件 修复 去重 重复 硬链接'],['management-backups','SQLite 数据库热备','backup 快照 数据库 备份 热备 下载 删除']],
+  storage:[['management-library-stats','资料库统计','library 归档 帖子 博主 计划'],['management-storage','媒体空间与排行','storage 体积 容量 硬盘 Top 20'],['storage-legacy','新旧媒体卷','legacy 挂载 只读 下载卷'],['management-maintenance','媒体巡检、修复与去重','scan 巡检 快速 深度 零字节 坏文件 修复 去重 重复 硬链接 资料库健康 只读巡检 缺失引用 未索引 孤儿'],['management-backups','SQLite 数据库热备','backup 快照 数据库 备份 热备 下载 删除']],
   appearance:[['settings-theme','外观主题','theme 深色 暗色 纯黑 浅色 跟随系统 深浅 系统 light dark'],['settings-feed-layout','默认阅读布局','layout 归档 动态 列表 网格 图片墙'],['settings-feed-loading','加载方式','pagination 分页 续加载 无限滚动']],
 };
 const managementSettingsIndex=Object.freeze(Object.entries(managementSettingsFields).flatMap(([group,entries])=>entries.map(([field,label,keywords])=>Object.freeze({group,field,label,keywords}))));

@@ -905,7 +905,7 @@ const commandShortcuts=[
   {label:'下载代理',icon:'settings',aliases:'代理 网络 测速',run:()=>navigate('settings',{section:'updates'})},
   {label:'X 登录与 Cookie',icon:'settings',aliases:'cookie 凭证 登录态 账号',run:()=>navigate('settings',{section:'account'})},
   {label:'多账号 Cookie 池',icon:'users',aliases:'账号池 多账号 备用号 备用账号',run:()=>openSettingsTool('account','management-accounts')},
-  {label:'媒体巡检与重复文件清理',icon:'collection',aliases:'巡检 去重 坏文件 重复文件 缺失媒体',run:()=>openSettingsTool('about','management-maintenance')},
+  {label:'媒体巡检与重复文件清理',icon:'collection',aliases:'巡检 去重 坏文件 重复文件 缺失媒体 资料库健康 只读巡检 缺失引用 未索引 孤儿',run:()=>openSettingsTool('about','management-maintenance')},
   {label:'数据库热备快照',icon:'collection',aliases:'快照 热备 数据库备份',run:()=>openSettingsTool('about','management-backups')},
   {label:'脚本与扩展',icon:'settings',aliases:'脚本 ScriptCat 脚本猫 连接 浏览器',run:()=>navigate('settings',{section:'connections'})},
   {label:'添加内容',icon:'plus',aliases:'新增 添加 保存 链接',run:showAdd},

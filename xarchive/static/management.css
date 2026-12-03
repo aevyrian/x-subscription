@@ -752,3 +752,13 @@
   .directory-tabs button, .settings-nav button { min-height: 2.5rem; }
 }
 
+
+.library-health-dialog { width: min(620px, calc(100% - 24px)); }
+.library-health-summary { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; margin: 12px 0; }
+.library-health-summary div { padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; }
+.library-health-summary dt { font-weight: 650; }
+.library-health-summary dd { margin: 3px 0 0; color: var(--muted); font-size: .81rem; }
+.library-health-details { margin: 8px 0; overflow-wrap: anywhere; }
+.library-health-details ol { padding-inline-start: 1.45rem; }
+.library-health-dialog [data-library-health-message] { margin-top: 8px; }
+.library-health-dialog textarea { width: 100%; }
