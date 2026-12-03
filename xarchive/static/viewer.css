@@ -1,12 +1,12 @@
 body:has(.media-viewer[open]) { overflow: hidden; }
 
 dialog.media-viewer {
-  --viewer-ink: #f5f3f8;
-  --viewer-muted: #b7b6c3;
-  --viewer-accent: #d2c7ff;
-  --viewer-stroke: rgb(223 216 245 / 13%);
-  --viewer-hover: rgb(220 211 245 / 14%);
-  --viewer-surface: rgb(34 33 44 / 83%);
+  --viewer-ink: #e7e9ea;
+  --viewer-muted: #8b98a5;
+  --viewer-accent: #68bdff;
+  --viewer-stroke: #43484e;
+  --viewer-hover: #16181c;
+  --viewer-surface: #101214;
   --viewer-gutter: clamp(.55rem, 2vw, 1.35rem);
   --viewer-rail: clamp(3.1rem, 6vw, 5rem);
   box-sizing: border-box;
@@ -29,18 +29,16 @@ dialog.media-viewer {
   overscroll-behavior: contain;
   color: var(--viewer-ink);
   color-scheme: dark;
-  background: radial-gradient(ellipse at 50% 35%, #1b1a23 0%, #101016 70%, #0e0e13 100%);
+  background: #000;
   font: 500 .85rem/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
 }
 .media-viewer[open] { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; gap: .65rem; }
-.media-viewer::backdrop { background: #101016; }
+.media-viewer::backdrop { background: #000; }
 .media-viewer [hidden] { display: none !important; }
 
 .viewer-glass, .viewer-navigation button {
   border: 1px solid var(--viewer-stroke);
   background: var(--viewer-surface);
-  box-shadow: 0 6px 24px rgb(0 0 0 / 24%);
-  backdrop-filter: blur(18px) saturate(140%);
 }
 .viewer-toolbar {
   display: grid;
@@ -51,7 +49,6 @@ dialog.media-viewer {
   justify-self: center;
   gap: .2rem;
   padding: .2rem;
-  border-radius: 1rem;
 }
 .viewer-tools { display: flex; align-items: center; justify-content: end; gap: .15rem; min-width: 0; }
 .viewer-count { color: var(--viewer-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
@@ -68,7 +65,7 @@ dialog.media-viewer {
   margin: 0;
   padding: 0;
   border: 1px solid transparent;
-  border-radius: .72rem;
+  border-radius: 999px;
   color: inherit;
   background: transparent;
   font: inherit;
@@ -119,7 +116,6 @@ dialog.media-viewer {
   min-height: 0;
   object-fit: contain;
   border: 0;
-  border-radius: .25rem;
   background: transparent;
 }
 .viewer-stage img { user-select: none; -webkit-user-select: none; }
@@ -145,10 +141,9 @@ dialog.media-viewer {
 
 .viewer-footer { display: grid; justify-items: center; gap: .6rem; min-width: 0; }
 .viewer-footer:has(> [hidden] + [hidden] + :empty) { display: none; }
-.viewer-zoom { display: inline-flex; align-items: center; gap: .15rem; padding: .18rem; border-radius: 100vw; }
-.media-viewer .viewer-zoom button { border-radius: 100vw; }
+.viewer-zoom { display: inline-flex; align-items: center; gap: .15rem; padding: .18rem; border-radius: 999px; }
 .media-viewer .viewer-zoom-reset { min-width: 3.9rem; padding-inline: .4rem; font-variant-numeric: tabular-nums; }
-.viewer-info { width: min(100%, 52rem); min-width: 0; padding: .65rem .85rem; border-radius: 1rem; }
+.viewer-info { width: min(100%, 52rem); min-width: 0; padding: .65rem .85rem; }
 .viewer-byline { display: flex; align-items: center; flex-wrap: wrap; gap: .3rem .75rem; min-width: 0; }
 .media-viewer .viewer-author, .viewer-author-text {
   min-width: 0;
@@ -163,7 +158,7 @@ dialog.media-viewer {
   padding: .15rem .3rem;
   margin-inline-start: -.3rem;
   text-align: left;
-  border-radius: .45rem;
+  border-radius: 0;
   color: var(--viewer-accent);
 }
 .viewer-date { color: var(--viewer-muted); font-size: .75rem; font-variant-numeric: tabular-nums; }
@@ -179,7 +174,7 @@ dialog.media-viewer {
   margin-inline-start: -.3rem;
   overflow: hidden;
   text-overflow: ellipsis;
-  border-radius: .45rem;
+  border-radius: 0;
 }
 .viewer-content {
   max-height: 21vh;
@@ -195,13 +190,12 @@ dialog.media-viewer {
   min-height: 2.3rem;
   padding-inline: .55rem;
   border-color: var(--viewer-stroke);
-  border-radius: .55rem;
-  background: rgb(239 233 255 / 4%);
+  background: var(--viewer-surface);
   font-size: .77rem;
 }
 .viewer-actions svg { width: .95rem; height: .95rem; }
 .media-viewer .viewer-favorite[aria-pressed="true"] svg { fill: currentColor; }
-.viewer-feedback { margin: 0; padding: .3rem .7rem; color: #f5c8cc; }
+.viewer-feedback { margin: 0; padding: .3rem .7rem; color: #ff8b9d; }
 .viewer-feedback:empty { display: none; }
 
 @media (hover: hover) {

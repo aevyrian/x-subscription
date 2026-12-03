@@ -76,13 +76,15 @@ function postCopy(value){
 }
 function formatRichContent(value){return postCopy(value);}
 function postReferences(post){
-  const long=post.is_long||post.kind==='long',quote=post.quote_ref;
+  const quote=post.quote_ref;
   const q=quote&&typeof quote==='object'?quote:null;
+  if(!q&&!post.has_quote)return '';
   const unavailable=q?.unavailable||post.missing_reason==='quote_unavailable';
-  const link=q&&!unavailable&&/^[A-Za-z0-9_]{1,15}$/.test(q.user)&&/^\d{1,25}$/.test(String(q.tweet_id))
-    ?xLink(q.user,String(q.tweet_id)):'';
-  return (long?'<p class="feed-post-kind">长文</p>':'')+(q||post.has_quote
-    ?`<blockquote class="feed-quote"><strong>${q?.display_name?esc(q.display_name):q?.user?'@'+esc(q.user):'引用原帖'}</strong><p>${unavailable?'引用原帖已删除或不可见。':q?.text?esc(q.text):'引用正文未收录。'}</p>${link}</blockquote>`:'');
+  const user=q?.user||'',name=q?.display_name||user||'引用原帖';
+  const link=!unavailable&&/^[A-Za-z0-9_]{1,15}$/.test(user)&&/^\d{1,25}$/.test(String(q?.tweet_id))
+    ?`https://x.com/${user}/status/${q.tweet_id}`:'';
+  const body=`<div class="feed-quote-byline"><strong>${esc(name)}</strong>${user?`<span>@${esc(user)}</span>`:''}</div><p>${unavailable?'引用原帖已删除或不可见。':q?.text?esc(q.text):'引用正文未收录。'}</p>`;
+  return `<blockquote class="feed-quote">${link?`<a class="feed-quote-source" href="${link}" target="_blank" rel="noopener noreferrer">${body}</a>`:body}</blockquote>`;
 }
 function postDetailHref(id){return '/?'+new URLSearchParams({...(isBookmarkScope()?{view:'favorites'}:{}),post:id});}
 
@@ -112,12 +114,29 @@ function showPostActions(id){
   if(!dialog.open)dialog.showModal();
 }
 
-function feedByline(post, stamp){
+function postTimestamp(value){
+  if(typeof value==='number')return value>0?value*1000:NaN;
+  if(typeof value!=='string'||!value.trim())return NaN;
+  const iso=value.trim().replace(' ','T');
+  // Gallery-dl saves UTC timestamps without a suffix.
+  return Date.parse(/T\d.*(?:Z|[+-]\d{2}:?\d{2})$/i.test(iso)||!iso.includes('T')?iso:iso+'Z');
+}
+function postTimeLabel(value, now=Date.now()){
+  const seconds=Math.max(0,(now-postTimestamp(value))/1000);
+  if(!Number.isFinite(seconds))return '';
+  for(const [span,label] of [[31536000,'年'],[2592000,'个月'],[86400,'天'],[3600,'小时'],[60,'分钟']]){
+    if(seconds>=span)return `${Math.floor(seconds/span)} ${label}`;
+  }
+  return '刚刚';
+}
+function feedByline(post, index='', eager=false){
   const user=esc(post.user),name=esc(post.display_name||post.user);
+  const value=post.posted_at||post.added,stamp=postTimeLabel(value);
+  const time=stamp?`<time class="feed-date" datetime="${new Date(postTimestamp(value)).toISOString()}">${stamp}</time>`:'';
   return `<header class="feed-byline">
-    <button type="button" class="feed-avatar" data-action="feed-author" data-user="${user}" aria-label="浏览 ${name} 的归档">${avatar(post.user,post.display_name)}</button>
+    <button type="button" class="feed-avatar" data-action="feed-author" data-user="${user}" aria-label="浏览 ${name} 的归档">${avatar(post.user,post.display_name,eager)}</button>
     <div class="feed-person"><button type="button" class="feed-name" data-action="feed-author" data-user="${user}">${name}</button>
-      <div class="feed-caption"><span>@${user}</span><span class="feed-date">${esc(stamp)}</span></div>
+      <div class="feed-caption"><span>@${user}</span>${time}${index?`<span>${esc(index)}</span>`:''}</div>
     </div>
     ${openPostActions(post)}
   </header>`;
@@ -129,22 +148,27 @@ function feedActions(post, count, download='', kind='image'){
     <div class="feed-action-icons">
       ${action('edit-post','标签和备注','edit')}
       ${count?`<span class="feed-attachment-count" aria-label="${count} 个附件">${icon(kind)} ${count}</span>${download||action('share','下载或分享原文件','download')}`:''}
-      ${action('export-post','AI 导出该帖','sparkle')}
+      ${action('export-post','导出该帖','sparkle')}
       ${favoriteButton(post)}
     </div>
   </footer>`;
 }
+function feedCopyHTML(content,id,long=false,expanded=false){
+  if(!content)return '';
+  return `<div class="feed-copy-block"><p id="${id}" class="feed-copy${long?' is-long-copy':''}">${postCopy(content)}</p>${expanded?'':`<button type="button" class="text-button feed-copy-toggle" data-action="feed-copy-toggle" aria-controls="${id}" aria-expanded="false" hidden>显示更多</button>`}</div>`;
+}
 function postCard(post, expanded = false, eager = false){
   const id = esc(post.id), name = esc(post.display_name || post.user);
+  const published=postTimestamp(post.posted_at);
   const details = expanded ? `<dl class="feed-archive-facts">
     <div><dt>帖子 ID</dt><dd>${id}</dd></div>
     <div><dt>归档媒体</dt><dd>${post.media.length} 份</dd></div>
+    ${Number.isFinite(published)?`<div><dt>发布时间</dt><dd>${esc(new Date(published).toLocaleString('zh-CN',{hour12:false}))}</dd></div>`:''}
     ${post.added ? `<div><dt>收录时间</dt><dd>${esc(new Date(post.added * 1000).toLocaleString('zh-CN', {hour12:false}))}</dd></div>` : ''}
   </dl>` : '';
   return `<article class="feed-entry${expanded ? ' is-detail' : ''}" data-post-id="${id}" aria-label="${name} 的帖子">
-    ${feedByline(post,date(post.posted_at || post.added))}
-    ${post.content ? `<div class="feed-copy-block"><p id="copy-${id}" class="feed-copy">${postCopy(post.content)}</p>
-      ${expanded ? '' : `<button class="text-button feed-copy-toggle" data-action="feed-copy-toggle" aria-controls="copy-${id}" aria-expanded="false" hidden>展开全文</button>`}</div>` : ''}
+    ${feedByline(post,'',eager)}
+    ${feedCopyHTML(post.content,`copy-${id}`,post.is_long||post.kind==='long',expanded)}
     ${postReferences(post)}${postGallery(post, expanded, eager)}
     ${post.note ? `<p class="feed-note"><strong>备注</strong>${esc(post.note)}</p>` : ''}
     ${details}
@@ -233,7 +257,8 @@ function registerVideos(page,data){
     const id=String(row.post_id??''),rawId=row.media_id??row.mediaId;
     const mediaId=typeof rawId==='number'&&!Number.isSafeInteger(rawId)
       ?row.url?.match(/^\/api\/v1\/media\/(\d+)$/)?.[1]:String(rawId??'');
-    if(!/^\d{1,25}$/.test(id)||!/^[1-9]\d*$/.test(mediaId)||page.byId.has(mediaId)||Number(row.size??1)<=0)continue;
+    if(!/^\d{1,25}$/.test(id)||!/^[1-9]\d*$/.test(mediaId)||page.byId.has(mediaId)||Number(row.size??1)<=0||
+      ['image','text'].includes(row.kind)||(row.media_kind&&row.media_kind!=='video'))continue;
     const postKind=row.postKind??(row.kind==='video'?undefined:row.kind);
     const item={...row,kind:'video',postKind,media_id:mediaId,post_id:id,url:'/api/v1/media/'+mediaId};
     page.byId.set(mediaId,item);page.items.push(item);added.push(item);
@@ -249,10 +274,10 @@ function registerVideos(page,data){
 }
 function videoCard(item){
   const post=posts.get(item.post_id),id=esc(item.post_id),name=esc(item.display_name||item.user);
-  const index=Number(item.video_count)>1?` · 视频 ${Number(item.video_index)||1}/${Number(item.video_count)}`:'';
+  const index=Number(item.video_count)>1?`· 视频 ${Number(item.video_index)||1}/${Number(item.video_count)}`:'';
   return `<article class="feed-entry feed-video-entry" data-post-id="${id}" aria-label="${name} 的视频">
-    ${feedByline(post,date(item.published_at)+index)}
-    ${item.text?`<div class="feed-copy-block"><p id="video-copy-${item.media_id}" class="feed-copy">${postCopy(item.text)}</p><button type="button" class="text-button feed-copy-toggle" data-action="feed-copy-toggle" aria-controls="video-copy-${item.media_id}" aria-expanded="false" hidden>展开全文</button></div>`:''}
+    ${feedByline(post,index)}
+    ${feedCopyHTML(item.text,`video-copy-${item.media_id}`,item.postKind==='long')}
     <div data-video-card="${item.media_id}"></div>
     <div data-video-note>${post.note?`<p class="feed-note"><strong>备注</strong>${esc(post.note)}</p>`:''}</div>
     ${feedActions(post,1,`<a class="feed-details-link" href="${esc(item.url)}?download=1" aria-label="下载原文件" title="下载原文件" download>${icon('download')}</a>`,'video')}
@@ -333,6 +358,7 @@ function archiveParams(offset=state.offset){
   for(const [key,value] of Object.entries(filters()))if(value)params.set(key,value);
   if(state.view==='images'||state.view==='long_quote')params.set('view',state.view);
   if(state.view==='images')params.set('kind','image');
+  if(state.view==='videos'&&state.post)params.set('kind','video');
   if(typeof applyProfilePostParams==='function')applyProfilePostParams(params);
   return params;
 }
@@ -438,6 +464,7 @@ function syncArchiveControls(){
 const filterTagCache=new Map();
 let filterDraft;
 function openFilterDraft(){
+  $('feed-search-bookmarks').hidden=!isBookmarkScope();
   const fixedKind=['videos','images'].includes(state.view)||Boolean(state.user&&!state.post);
   $('feed-kind-label').hidden=fixedKind;
   $('feed-kind').value=state.kind;
@@ -688,11 +715,13 @@ function feedCards(items,eager=false){
 }
 function renderFeedItems(items,eager=false){return feedCards(items,eager);}
 function registerPosts(items){
-  const normalized=state.view==='images'?items.map(post=>({...post,rawMediaCount:post.media.length,media:post.media.filter(media=>media.kind==='image')}))
+  const kind=state.view==='images'?'image':state.view==='videos'||(!state.user&&!state.post&&state.kind==='video')?'video':'';
+  const normalized=kind?items.map(post=>({...post,rawMediaCount:post.media.length,media:post.media.filter(media=>
+    media.kind===kind&&(kind!=='video'||Number(media.size??1)>0))}))
     :typeof filterProfilePostMedia==='function'?items.map(filterProfilePostMedia):items;
   return normalized.filter(post=>{
     const id=String(post.id);
-    if(posts.has(id))return false;
+    if(posts.has(id)||(kind==='video'&&!post.media.length))return false;
     posts.set(id,post);postOrder.push(id);return true;
   });
 }
@@ -886,14 +915,14 @@ function togglePostCopy(button){
   const copy=button.previousElementSibling;
   copy.classList.toggle('is-expanded',expanded);
   button.setAttribute('aria-expanded',String(expanded));
-  button.textContent=expanded?'收起':'展开全文';
+  button.textContent=expanded?'收起':'显示更多';
   updateCopyToggle(copy);
 }
 
 function changeFeedView(view){
   if(!['stream','gallery'].includes(view)||state.post||isVideoFeed()||['images','long_quote'].includes(state.view)||view===currentFeedView())return;
   const list=$('feed-items');
-  const boundary=$('archive-filters').getBoundingClientRect?.().bottom||0;
+  const boundary=($('profile-tab-bar')||$('view-header')).getBoundingClientRect?.().bottom||0;
   const anchor=list&&captureFeedAnchor(list,boundary);
   feedView=view;savePreference('feedView',view);syncFeedViewButtons();
   if(!list)return;

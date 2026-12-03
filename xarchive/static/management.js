@@ -176,7 +176,7 @@ document.addEventListener('change',event=>{
   updateTaskControls();
 });
 function updateTaskControls(){
-  const items=filteredTasks();selectedTask=selectedTaskId(items,selectedTask);$('page-title').textContent='下载任务';
+  const items=filteredTasks();selectedTask=selectedTaskId(items,selectedTask);
   const filter=JSON.stringify([taskFilter,taskQuery.trim()]);
   if(taskBulkFilter!==undefined&&taskBulkFilter!==filter){taskBulkSelected.clear();taskBulkConfirmation=taskBulkNotice=undefined;}
   taskBulkFilter=filter;
@@ -656,7 +656,7 @@ function managementConnectionPanel(section){
 }
 function managementConnectionResult(data){
   const name=data.screen_name&&data.authenticated?' @'+data.screen_name:'',latency=(data.cookie_configured||data.proxy_configured)?`${managementCount(data.latency_ms)} ms`:'—';
-  const tip=data.authenticated?'如果下载仍失败，请到下载任务查看具体错误。'
+  const tip=data.authenticated?'如果下载仍失败，请到下载页查看具体错误。'
     :data.ok?'如需访问登录可见的帖子，请在 X 登录页配置 Cookie。'
     :data.cookie_configured?'检查 Cookie 是否有效，确认代理或服务器能访问 X。':'检查代理地址和出站网络，或在 X 登录页填写 Cookie。';
   return `<strong>${esc(data.message||(data.ok?'连接正常':'连接未通过'))}</strong><dl><div><dt>响应延迟</dt><dd>${latency}</dd></div><div><dt>X 登录</dt><dd>${data.authenticated?'已登录'+esc(name):'未验证登录'}</dd></div><div><dt>网络路径</dt><dd>${data.proxy_configured?'下载代理':'直连'}</dd></div></dl><p class="field-help">${tip}</p>`;
@@ -1137,7 +1137,7 @@ async function renderSettings(sequence=renderSequence,signal){
   const panels={accounts:accountSettings,capture:downloadSettings,schedule:managementScheduleSettings,ai:managementAiSettings,
     scriptcat:()=>connectionSettings(clients?.items||[]),storage:storageSettings,appearance:managementAppearanceSettings};
   const nav=Object.entries(managementSettingsGroups).map(([key,title])=>`<button type="button" data-settings="${key}" aria-current="${section===key?'page':'false'}">${title}${icon('chevron')}</button>`).join('');
-  return `<div id="settings-layout" class="settings-layout" data-settings-detail="${detail}" data-setting-target="${esc(field)}">
+  return `<div id="settings-layout" class="settings-layout settings-split" data-settings-detail="${detail}" data-setting-target="${esc(field)}">
     <div class="settings-search"><label for="settings-search">搜索设置</label><input type="search" id="settings-search" maxlength="100" value="${esc(query)}" placeholder="例如 Cookie、代理或热备" aria-controls="settings-results">
     <div class="settings-results" id="settings-results" role="region" aria-label="设置搜索结果" aria-live="polite"${query.trim()?'':' hidden'}>${managementSettingsResults(query)}</div></div>
     <nav class="settings-nav" aria-label="设置分类">${nav}</nav><section class="settings-panel"><button type="button" class="quiet settings-back" id="settings-back">返回全部设置</button>${panels[section]()}</section></div>`;
@@ -1269,7 +1269,7 @@ function openExports(context){
   if(!root)return;
   if(managementExportMount?.root===root){if(context)managementExportMount.view.setContext(context);return managementExportMount.view;}
   const module=window.XArchiveExportStudio;
-  if(!module?.mount){root.innerHTML=empty('AI 导出台暂不可用','刷新页面后重试。');return;}
+  if(!module?.mount){root.innerHTML=empty('导出暂不可用','刷新页面后重试。');return;}
   const view=module.mount(root,{context,defaults:managementExportDefaults()});
   managementExportMount={root,view};
   routeController?.signal.addEventListener('abort',()=>{

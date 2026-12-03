@@ -140,7 +140,8 @@ def index_folder(store, user, legacy=False, db=None, *, snapshot=None, guard=Non
                 date = str(data.get('date') or '')[:100]
             except (ValueError, KeyError, TypeError, AttributeError, OSError):
                 continue
-            avatar = author.get('profile_image') or ''
+            avatar = next((url for key in ('profile_image', 'profile_image_url_https', 'profile_image_url')
+                           if avatar_url_ok(url := author.get(key))), '')
             profile = classify_post_metadata(data, fallback_text=content)
             declared = data.get('body_completeness')
             if profile['body_completeness'] == 'complete' and declared in ('unknown', 'truncated'):
