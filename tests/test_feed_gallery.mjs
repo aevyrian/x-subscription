@@ -11,9 +11,15 @@ for (const [attribute, files] of [
 ]) {
   const matched = [...index.matchAll(new RegExp(attribute + '="/static/([^"?]+)\\?v=\\d{8}(?:v|-x)\\d+"([^>]*)>', 'g'))];
   assert.deepEqual(matched.map(match => match[1]), files);
+  assert.ok(matched.every(match => match[0].includes('?v=20261129-x11"')));
   if (attribute === 'src') assert.ok(matched.every(match => /\bdefer\b/.test(match[2])));
 }
-assert.equal((index.match(/<header class="masthead">/g) || []).length, 1);
+assert.equal((index.match(/<header id="view-header" class="masthead">/g) || []).length, 1);
+assert.match(index, /id="view-header"[^]*?id="home-mobile-head"[^]*?id="page-head"[^]*?id="archive-filters" class="x-tab-bar archive-controls"[^]*?class="x-tabs feed-tabs"[^]*?<\/header>\s*<div class="workspace">[^]*?id="applied-filters"[^>]*\bhidden/);
+assert.match(index, /id="queue-anchor" class="xa-queue-anchor x-rail-end"[^]*?id="rail-more"[^]*?id="settings-menu"[^]*?id="queue-trigger"/);
+const desktopNav = index.match(/<nav aria-label="主导航"[^]*?<\/nav>/)[0];
+assert.equal([...desktopNav.matchAll(/data-nav=/g)].length,8);
+assert.doesNotMatch(desktopNav, /搜索/);
 assert.doesNotMatch(index, /class="(?:topbar|right-sidebar)"|id="collection-panel"|\sstyle\s*=/i);
 assert.match(index, /<dialog id="command-dialog"/);
 assert.match(index, /id="feed-toolbar"/);
@@ -30,6 +36,12 @@ let timerId = 0;
 const node = id => {
   if (!nodes.has(id)) nodes.set(id, {
     id, dataset: {}, classList: {toggle() {},add() {},remove() {}}, value: '', innerHTML: '', hidden: true,
+    append(child) {
+      if (child.id==='feed-toolbar' && child.parentElement!==this && ctx.document.activeElement===node('filter-trigger')) ctx.document.body.focus();
+      child.parentElement = this;
+    },
+    insertBefore(child) { this.append(child); },
+    before(child) { child.parentElement = this.parentElement; },
     appendHTML: '', insertAdjacentHTML(_, html) { this.appendHTML += html; },
     querySelectorAll() { return []; }, querySelector() { return null; },
     attrs: {}, setAttribute(name, value) { this.attrs[name] = value; }, removeAttribute(name) { delete this.attrs[name]; },
@@ -52,8 +64,8 @@ const ctx = vm.createContext({
     pushState(state, _, url) { this.state=state;historyWrites.push('push'); location.search = url.replace(/^\//, ''); },
     replaceState(state, _, url) { this.state=state;historyWrites.push('replace'); location.search = url.replace(/^\//, ''); },
   },
-  document: {documentElement: node('html'), getElementById: node,
-    querySelector: selector => selector.includes('.filter-shade') ? node('filter-shade') : null,
+  document: {documentElement: node('html'), body: node('body'), getElementById: node,
+    querySelector: selector => selector.includes('.filter-shade') ? node('filter-shade') : selector==='.x-assist-inner'?node('assist-inner'):null,
     querySelectorAll: selector => selectorNodes.get(selector) || [], addEventListener(type, listener, options) {
       listeners.set(type,listener);listenerOptions.set(type,options);
     }},
@@ -112,7 +124,16 @@ run(`sample={id:'1',user:'abc',display_name:'作者',content:'长文',media:[{ki
       Array.from({length:30},(_,i)=>({...sample,id:String(i+1)})), total:32, snapshot:4242};
   };`);
 assert.match(run('postCard(sample)'), /class="feed-entry"/);
-assert.match(run('postCard(sample)'), /展开全文/);
+assert.match(run('postCard(sample)'), /显示更多/);
+assert.equal(run("postTimeLabel('2026-11-29 10:00:00',Date.UTC(2026,10,29,12))"),'2 小时');
+assert.equal(run("postTimeLabel('2026-11-29T18:00:00+08:00',Date.UTC(2026,10,29,10))"),'刚刚');
+assert.equal(run("postTimeLabel('bad')"),'');
+assert.match(run("postCard({...sample,is_long:true,quote_ref:{tweet_id:'2',user:'Some_User',display_name:'<Example>',text:'Quoted body'}})"), /is-long-copy[^]*?<blockquote[^]*?&lt;Example&gt;[^]*?@Some_User[^]*?Quoted body/);
+assert.match(run("postCard({...sample,posted_at:'2026-11-29 10:00:00'},true)"), /<dt>发布时间<\/dt>/);
+const mobileNav = index.match(/<nav id="mobile-nav"[^]*?<\/nav>/)[0];
+assert.deepEqual([...mobileNav.matchAll(/data-nav="([^"]+)"/g)].map(match=>match[1]),['archive','videos','bloggers','favorites']);
+assert.match(mobileNav, /id="mobile-more"[^>]*aria-controls="mobile-nav-menu"/);
+assert.match(index, /<dialog id="mobile-nav-menu"[^]*?data-action="open-command"[^]*?data-action="open-queue"[^]*?id="mobile-export-current"[^]*?data-action="refresh-view"[^]*?data-action="logout"/);
 assert.match(run('galleryCard(sample)'), /class="wall-card"/);
 assert.match(run('galleryCard({...sample,media:[]})'), /wall-quote/);
 assert.match(run("galleryCard({...sample,media:[{kind:'video',url:'/api/v1/media/5',duration:91.8}]})"), /data-video-duration>1:31</);
@@ -237,6 +258,7 @@ node('feed-load-mode').value='pages';
 assert.doesNotMatch(location.search, /tags=/, 'filter changes remain in the draft');
 await node('advanced-filter-form').onsubmit({preventDefault() {}});
 assert.equal(node('advanced-filters').hidden, true);
+assert.equal(ctx.document.activeElement, node('filter-trigger'), 'applying bookmark filters restores focus after moving the toolbar');
 assert.equal(new URLSearchParams(requests.at(-1).path.split('?')[1]).get('tags'),'摄影,风景');
 assert.equal(new URLSearchParams(requests.at(-1).path.split('?')[1]).get('tags_mode'),'all');
 assert.equal(new URLSearchParams(requests.at(-1).path.split('?')[1]).get('collection_id'),'7');
@@ -333,22 +355,21 @@ assert.doesNotMatch(requests.at(-1).path,/min_size=|has_note=/);
 assert.equal(node('filter-count').hidden,true);
 location.search=beforeMediaFilters;
 await run('route()');
-node('theme-mode').onchange({target: {value: 'dark'}});
+run('bindManagementAppearance()');
+node('settings-theme').value='dark';
+node('settings-theme').onchange();
+windowEvents.get('xarchive:set-theme')(broadcasts.at(-1));
 assert.equal(node('html').dataset.theme, 'dark');
 assert.equal(values.get('xarchive_theme'), 'dark');
-assert.equal(node('rail-theme-mode').value,'dark');
 assert.equal(broadcasts.at(-1).type,'xarchive:theme-change');
-assert.equal(broadcasts.at(-1).detail.theme,'dark');
-node('theme-mode').onchange({target: {value: 'light'}});
-assert.equal(node('html').dataset.theme, 'light');
-assert.equal(values.get('xarchive_theme'), 'light');
-node('theme-mode').onchange({target: {value: 'system'}});
-assert.equal(node('html').dataset.theme, 'system');
-windowEvents.get('xarchive:set-theme')({detail:{theme:'dark'}});
-assert.equal(node('theme-mode').value,'dark');
+for (const theme of ['light','system']){
+  windowEvents.get('xarchive:set-theme')({detail:{theme}});
+  assert.equal(node('html').dataset.theme,theme);
+  assert.equal(values.get('xarchive_theme'),theme);
+}
 
 node('shell').hidden=false;
-run("updateOverviewBadges({active_tasks:1,featured_bloggers:[{user:'abc',display_name:'精选作者'}]});rememberBlogger('recent','最近作者');");
+run("updateOverview({active_tasks:1,featured_bloggers:[{user:'abc',display_name:'精选作者'}]});rememberBlogger('recent','最近作者');");
 node('command-scope').options=[{}, {}, {}];
 const keydown = listeners.get('keydown');
 const key = (name, extra={}) => keydown({key:name,target:node('search'),preventDefault(){},...extra});
@@ -361,7 +382,7 @@ assert.match(node('command-results').innerHTML,/最近作者/);
 assert.match(node('command-results').innerHTML,/精选作者/);
 assert.match(node('command-results').innerHTML,/#摄影/);
 assert.ok(requests.some(r=>r.path==='/tags?limit=12'));
-for(const [term, label] of [['硬盘','资料库与存储'],['周期','订阅计划'],['重试','下载中心'],['星标','精选博主'],['代理','下载代理'],['cookie','X 登录与 Cookie'],['脚本','脚本与扩展'],
+for(const [term, label] of [['硬盘','资料库与存储'],['周期','订阅计划'],['重试','下载'],['星标','精选博主'],['代理','下载代理'],['cookie','X 登录与 Cookie'],['脚本','脚本与扩展'],
   ...['横屏','竖屏','时长','文件体积','最小文件','MB'].map(term=>[term,'进阶筛选']),...['账号池','多账号','备用号'].map(term=>[term,'多账号 Cookie 池']),
   ...['巡检','去重','坏文件'].map(term=>[term,'媒体巡检与重复文件清理']),...['快照','热备','数据库备份'].map(term=>[term,'数据库热备快照'])]){
   assert.equal(run(`commandMatches(${JSON.stringify(term)})[0].label`),label);
@@ -420,7 +441,8 @@ assert.equal(requests.filter(r => r.path === '/posts/1' && r.method === 'DELETE'
 const palette = selector => Object.fromEntries([...selector.matchAll(/(--[\w-]+):\s*([^;]+);/g)].map(m => [m[1], m[2]]));
 const css = staticFile('style.css');
 const feedCss = staticFile('feed.css');
-assert.match(css, /\.masthead-inner, \.workspace\s*\{[^}]*width:\s*min\(var\(--workspace-max\),\s*calc\(100% - var\(--workspace-gutters\)\)\)/);
+const themeCss = staticFile('x-theme.css');
+assert.match(themeCss, /grid-template-columns:\s*var\(--x-rail-track\)\s+minmax\(0,\s*700px\)\s+minmax\(0,\s*1fr\)/);
 assert.doesNotMatch(css, /\.archive-view[^{}]*\.workspace\s*\{/);
 assert.match(feedCss, /\.feed-list\s*\{[^}]*width:\s*min\(760px,\s*100%\)[^}]*margin-inline:\s*auto/);
 for (const selector of [/\.feed-gallery\.layout-1/, /\.layout-1 \.feed-tile/]) {
@@ -439,21 +461,20 @@ assert.match(feedCss, /\.wall-ratio\s*\{[^}]*width:\s*100%[^}]*height:\s*auto/);
 const columns = [...feedCss.matchAll(/@media \(min-width: (\d+)px\)\s*\{\s*\.gallery-wall\s*\{\s*--wall-columns:\s*(\d+)/g)];
 assert.match(feedCss, /\.gallery-wall\s*\{\s*--wall-columns:\s*2\s*;/);
 assert.deepEqual([390, 820, 1440, 1680, 1920, 3840].map(width => Number(columns.findLast(([, min]) => width >= Number(min))?.[2] ?? 2)), [2, 3, 4, 5, 5, 6]);
-const light = palette(css.match(/:root\s*\{([^}]+)\}/)[1]);
-const systemDark = palette(css.match(/@media\s*\(prefers-color-scheme:\s*dark\)\s*\{\s*:root:not\(\[data-theme="light"\]\)\s*\{([^}]+)\}/)?.[1] || '');
-const manualDark = palette(css.match(/:root\[data-theme="dark"\]\s*\{([^}]+)\}/)?.[1] || '');
-for (const color of ['canvas', 'surface', 'soft', 'ink', 'muted', 'line', 'hover', 'accent', 'button-text',
-  'selected-bg', 'media', 'green', 'red', 'gold', 'gold-bg', 'shadow']) {
-  const token = '--' + color;
+const light = palette(themeCss.match(/:root, :root\[data-theme="light"\]\s*\{([^}]+)\}/)[1]);
+const systemDark = palette(themeCss.match(/@media\s*\(prefers-color-scheme:\s*dark\)\s*\{\s*:root:not\(\[data-theme="light"\]\)\s*\{([^}]+)\}/)?.[1] || '');
+const manualDark = palette(themeCss.match(/:root\[data-theme="dark"\][^{]*\{([^}]+)\}/)?.[1] || '');
+for (const color of ['bg', 'text', 'soft', 'muted', 'line', 'edge', 'hover', 'link', 'green', 'red', 'amber', 'glass', 'veil']) {
+  const token = '--x-' + color;
   assert.ok(light[token] && !light[token].includes('light-dark('), token);
   assert.ok(manualDark[token] && manualDark[token] !== light[token], token);
   assert.equal(systemDark[token], manualDark[token], token);
 }
-for(const token of ['blue','button','panel-radius','radius','control-radius','nav-height'])assert.ok(light['--'+token],token);
-assert.equal(light['--canvas'],'#F7F8FA');assert.equal(light['--accent'],'#2456CC');
-assert.equal(manualDark['--canvas'],'#101114');assert.equal(manualDark['--accent'],'#A9A7FF');
+assert.match(themeCss, /--canvas:\s*var\(--x-bg\)/);
+assert.match(themeCss, /--accent:\s*var\(--x-link\)/);
+assert.equal(light['--x-bg'],'#fff');assert.equal(manualDark['--x-bg'],'#000');
 for(const name of ['app.js','feed.js'])assert.doesNotMatch(staticFile(name),/\sstyle\s*=|\.style(?:\.|\[)/i);
-assert.match(css, /:root\[data-theme="light"\]\s*\{\s*color-scheme:\s*light/);
+assert.match(themeCss, /:root\[data-theme="light"\]\s*\{\s*color-scheme:\s*light/);
 assert.match(staticFile('index.html'), /删除归档记录和本地新下载媒体[^<]*只读旧媒体文件不会被删除[^<]*取消[^<]*保留任务记录[^<]*稍后重试/);
 
 run(`fixturePosts=Array.from({length:32},(_,i)=>({...sample,id:String(i+1),favorite:true}));
@@ -528,20 +549,60 @@ assert.equal(run('readRoute().tab'),'bookmarks');
 location.search='?q=holiday';
 await run('route()');
 ctx.window.scrollY=360;
-ctx.renderBloggerProfile=async()=>'<div id="profile-feed-controls">博主图片</div>';
+ctx.renderBloggerProfile=async()=>'<div id="profile-tab-bar"></div><div id="profile-feed-controls">博主图片</div>';
 ctx.afterRenderProfile=()=>{};
 await run("navigate('archive',{user:'abc',tab:'images'})");
 assert.match(node('content').innerHTML,/博主图片/);
+assert.equal(node('profile-back').hidden,false);
+assert.equal(node('feed-toolbar').parentElement,node('profile-tab-bar'));
+assert.equal(node('applied-filters').parentElement,node('profile-feed-controls'));
 const context=run('getReturnContext()');
 assert.equal(context.label,'返回搜索结果');
 assert.equal(context.url,'/?q=holiday');
 assert.equal(context.scrollY,360);
+run("togglePopup($('filter-trigger'))");
+const applyingProfileFilters=node('advanced-filter-form').onsubmit({preventDefault() {}});
+assert.equal(ctx.document.activeElement,ctx.document.body,'moving the toolbar blurs the filter trigger');
+await applyingProfileFilters;
+assert.equal(node('feed-toolbar').parentElement,node('profile-tab-bar'));
+assert.equal(ctx.document.activeElement,node('filter-trigger'),'applying profile filters restores focus after moving the toolbar');
 await run("navigate('archive',{user:'abc',tab:'downloads',task:'tsk'})");
 assert.equal(node('archive-filters').hidden,true);
+assert.equal(node('feed-toolbar').hidden,true);
 assert.equal(run('getReturnContext().url'),'/?q=holiday');
 await run('navigateBackFromProfile()');
 assert.equal(location.search,'?q=holiday');
 assert.deepEqual(scrolls.at(-1),[0,360]);
+
+for (const [url, tabs, title, add, bookmarks] of [
+  ['',true,'首页',false,false],
+  ['?view=videos',true,'仅视频',false,false],
+  ['?view=favorites',false,'书签',false,true],
+  ['?view=bloggers',false,'博主',true,false],
+  ['?view=tasks',false,'下载',true,false],
+  ['?view=subscriptions',false,'订阅',true,false],
+  ['?view=settings',false,'设置',false,false],
+  ['?view=exports',false,'导出',false,false],
+]){
+  location.search=url;
+  await run('route()');
+  assert.equal(node('archive-filters').hidden,!tabs,url);
+  assert.equal(node('page-head').hidden,tabs,url);
+  assert.equal(node('home-mobile-head').hidden,Boolean(url),url);
+  assert.equal(node('assist-inner').hidden,Boolean(url),url);
+  assert.equal(node('page-title').textContent,title,url);
+  assert.equal(node('page-add').hidden,!add,url);
+  assert.equal(node('page-export-bookmarks').hidden,!bookmarks,url);
+  assert.equal(node('applied-filters').hidden,true,url);
+  if(bookmarks){
+    assert.equal(node('feed-toolbar').parentElement,node('page-head-actions'));
+    await run("action({dataset:{action:'search-bookmarks'}})");
+    assert.equal(node('command-scope').value,'favorites');
+    run('closeCommand()');
+    await run("action({dataset:{action:'export-bookmarks'}})");
+    assert.equal(run('exportContext().scope'),'bookmarks');
+  }
+}
 
 const aliasStart=requests.length;
 for(const [word,section,id] of [['账号池','account','management-accounts'],['去重','about','management-maintenance'],['数据库备份','about','management-backups']]){
@@ -670,19 +731,9 @@ test('筛选和快速搜索可打开合集管理，帖子勾选同步真实成�
   assert.equal(node('feed-collection-feedback').textContent,'合集写入失败');
 });
 
-test('手机博主档案把队列放到标签后方的文档流，桌面右栏只预览两项',()=>{
-  const css=staticFile('x-theme.css');
-  assert.match(staticFile('profile.js'),/class="profile-tabs"[^]*?<\/nav>\s*<div id="profile-queue-slot"/);
-  assert.match(css,/#profile-queue-slot > \.xa-queue-root\s*\{[^}]*position:\s*static/);
-  assert.match(css,/#rail-tasks-slot[^{}]*\.xa-queue-row:nth-child\(n\s*\+\s*3\)[^{}]*\{\s*display:\s*none/);
+test('博主档案保留标签，独立队列不再挤占资料正文',()=>{
+  const profile=staticFile('profile.js');
+  assert.match(profile,/id="profile-tab-bar" class="x-tab-bar"><nav class="profile-tabs"/);
+  assert.doesNotMatch(profile,/id="profile-queue-slot"/);
   assert.match(index,/<button[^>]*data-action="all-tasks">查看全部任务<\/button>/);
-  const document=ctx.document,querySelector=document.querySelector,body=document.body=node('document-body');
-  const slot=node('profile-queue-slot'),root={parentElement:body};
-  body.append=slot.append=function(child){child.parentElement=this;};
-  document.querySelector=selector=>selector==='.xa-queue-root'?root:querySelector(selector);
-  run('moveProfileQueueDock(true)');
-  assert.equal(root.parentElement,slot);
-  run('moveProfileQueueDock(false)');
-  assert.equal(root.parentElement,body);
-  document.querySelector=querySelector;
 });

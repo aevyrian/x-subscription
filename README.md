@@ -1,3 +1,5 @@
+当前源码线为 `rebuild`。历史整站发行参见 [v1.0.14](https://github.com/aevyrian/x-subscription/releases/tag/v1.0.14)，当前 ScriptCat 基线为 1.5.0。运维及数据入口见 [OPS.md](OPS.md)。
+
 # 拾存 · X 下载与归档
 
 **把想留住的帖子，放进自己的空间。**
@@ -45,7 +47,7 @@ docker compose pull
 docker compose up -d
 ```
 
-默认镜像为 `ghcr.io/aevyrian/x-subscription:1.0.13`。仓库和镜像当前保持私有，需要有权访问的 GitHub 账号；使用具有 `read:packages` 权限的个人访问令牌，通过 `docker login ghcr.io -u 你的GitHub用户名` 的交互密码提示登录，不把令牌写入 Compose。镜像若由管理员改为公开后可匿名拉取。认证说明见 [GitHub 官方文档](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry)。
+先在私有环境中显式设置 XARCHIVE_IMAGE，优先采用发行 IMAGE.txt 给出的镜像摘要。仓库和镜像当前保持私有，需要有权访问的 GitHub 账号；使用具有 `read:packages` 权限的个人访问令牌，通过 `docker login ghcr.io -u 你的GitHub用户名` 的交互密码提示登录，不把令牌写入 Compose。镜像若由管理员改为公开后可匿名拉取。认证说明见 [GitHub 官方文档](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry)。
 
 版本号固定便于回退；要使用另一版本，在私有 `.env` 中设置 `XARCHIVE_IMAGE=ghcr.io/aevyrian/x-subscription:目标版本`。Release 的 `IMAGE.txt` 给出不可变镜像摘要，`SHA256SUMS.txt` 可校验下载附件。[Docker Hub](https://hub.docker.com/r/aevyrian/x-subscription) 私有镜像 `aevyrian/x-subscription:1.0.13` 由发布后的镜像同步流程提供；同步成功后两架构与 GHCR 摘要一致。使用 Docker Hub 时先执行 `docker login`，再在 Compose 同目录的私有 `.env` 中设置 `XARCHIVE_IMAGE=aevyrian/x-subscription:1.0.13`，然后执行原来的 `docker compose pull` 和 `docker compose up -d`。
 

@@ -107,6 +107,12 @@ function profileBackLabel(){
   const label=String(context?.label||'博主').replace(/^←\s*/,'');
   return label.startsWith('返回')?label:`返回${label}`;
 }
+function updateProfilePageHead(page){
+  const name=page.blogger?.display_name||'@'+page.user;
+  const title=$('page-title');
+  if(title)title.textContent=name;
+  document.title=name+' · 拾存';
+}
 function profileCoverage(coverage){
   if(!coverage)return '';
   const legacy=coverage.legacy_archived||{},verified=coverage.verified_segments||[],pending=coverage.pending_segments||[];
@@ -164,7 +170,7 @@ function profileHeader(page){
       ${b?profileButton('update',`${icon('refresh')}立即更新`,'primary'):profileButton('subscribe',`${icon('download')}立即抓取并订阅`,'primary')}${menu}
     </div></div>`;
   return `<div class="profile-identity">${avatar(user,b?.display_name)}<div class="profile-person">
-    <div class="profile-title"><h1>${esc(name)}</h1>${star}</div>
+    <div class="profile-title"><h2>${esc(name)}</h2>${star}</div>
     <p class="profile-byline">${name!==handle?`<span>${esc(handle)}</span>`:''}
     <a href="https://x.com/${esc(user)}" target="_blank" rel="noopener noreferrer">X 原主页 ${icon('external')}</a></p>
     ${!b&&!bloggerError?'<p class="profile-new">该博主尚未入库。</p>':''}
@@ -172,7 +178,7 @@ function profileHeader(page){
     ${b?.bio?`<p class="profile-bio">${esc(b.bio)}</p>`:''}
     ${aliases.length?`<p class="profile-aliases muted">曾用名 ${aliases.map(handle=>'@'+esc(handle)).join('、')}</p>`:''}
     ${note}${stats}${profileCoverage(b?.coverage)}${tools}
-    ${b?`<div class="profile-secondary-actions">${profileButton('backfill','补采覆盖','quiet')}${profileButton('export','AI 导出该博主','quiet')}</div>`:''}`;
+    ${b?`<div class="profile-secondary-actions">${profileButton('backfill','补采覆盖','quiet')}${profileButton('export','导出该博主','quiet')}</div>`:''}`;
 }
 
 function profileTaskQuery(user,limit,offset,filter){
@@ -327,12 +333,9 @@ async function renderBloggerProfile(sequence=renderSequence,signal){
   const tabs=Object.entries(PROFILE_TABS).map(([tab,label])=>profileButton('tab',label,'profile-tab',
     ` data-tab="${tab}"${tab===page.tab?' aria-current="page"':''}`)).join('');
   return `<section class="profile-page" aria-label="@${esc(page.user)} 博主主页">
-    <div class="profile-breadcrumb">${profileButton('back',`<span aria-hidden="true">←</span> ${esc(profileBackLabel())}`,'text-button')}
-      <span>博主 <span aria-hidden="true">/</span> @${esc(page.user)}</span></div>
     <div id="profile-hero" class="profile-hero">${profileHeader(page)}</div>
     <div id="profile-status" class="profile-status" aria-live="polite">${profileNotice(page)}</div>
-    <nav class="profile-tabs" aria-label="博主内容">${tabs}</nav>
-    <div id="profile-queue-slot"></div>
+    <div id="profile-tab-bar" class="x-tab-bar"><nav class="profile-tabs" aria-label="博主内容">${tabs}</nav></div>
     ${downloads?`<section id="profile-task-list" class="profile-body" aria-label="下载记录" tabindex="-1">${profileTaskList(page)}</section>`
       :`<div id="profile-feed-controls"></div><div class="profile-body">${page.feedError?empty(page.tab==='videos'?'无法读取视频':'无法读取帖子',page.feedError)+profileButton('refresh','重试','quiet'):page.feed||''}</div>`}
     ${profileDialogs(page.user)}
@@ -367,6 +370,7 @@ async function profileRefreshHero(page){
   if(!profileIsCurrent(page))return;
   if(page.tab!=='downloads'&&page.blogger)rows.set(page.user,page.blogger);
   profilePatchElement('profile-hero',profileHeader(page));
+  updateProfilePageHead(page);
   profileBindPlan(page);
 }
 
@@ -427,6 +431,7 @@ function profilePoll(page){
 async function afterRenderProfile(){
   const page=profilePage;
   if(!page||!profileIsCurrent(page)||!$('profile-hero'))return;
+  updateProfilePageHead(page);
   profileBindPlan(page);
   page.signal?.addEventListener('abort',()=>clearTimeout(page.timer),{once:true});
   $('profile-task-dialog')?.addEventListener?.('cancel',event=>{if(page.taskBusy)event.preventDefault();});
@@ -580,13 +585,14 @@ async function profileMutateTask(page,operation,id,choice){
 async function handleProfileAction(button){
   const {action,tab,id,choice,offset}=button.dataset;
   if(!action?.startsWith('profile-'))return false;
+  if(action==='profile-back'){
+    if(typeof getReturnContext==='function'&&getReturnContext()&&typeof navigateBackFromProfile==='function')await navigateBackFromProfile();
+    else await navigate('bloggers');
+    return true;
+  }
   const page=profilePage;
   if(!page||!profileIsCurrent(page))return true;
   switch(action){
-    case 'profile-back':
-      if(typeof getReturnContext==='function'&&getReturnContext()&&typeof navigateBackFromProfile==='function')await navigateBackFromProfile();
-      else await navigate('bloggers');
-      break;
     case 'profile-tab':
       if(Object.hasOwn(PROFILE_TABS,tab)&&getProfileRoute()?.tab!==tab)await profileNavigate(page,tab,{keepFilters:true});
       break;

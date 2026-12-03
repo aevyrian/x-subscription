@@ -3,7 +3,6 @@ name: Release containers and packages
 on:
   push:
     tags: ['v*']
-  workflow_dispatch:
 
 permissions:
   contents: read
@@ -37,11 +36,8 @@ jobs:
           python -m pip install -r requirements-dev.txt
           python -m unittest discover -s tests -v
           for file in xarchive/static/*.js xarchive/integration/*.js; do node --check "$file"; done
-          node tests/test_task_layout.mjs
-          node tests/test_scriptcat_feedback.mjs
-          docker compose config --quiet
-          docker compose -f compose.nas.yaml config --quiet
-          docker compose -f compose.yaml -f compose.build.yaml config --quiet
+          node --test tests/*.mjs
+          bash tools/check-compose-images.sh "ghcr.io/$GITHUB_REPOSITORY:$VERSION"
       - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
       - name: Prepare and validate release notes
@@ -52,8 +48,6 @@ jobs:
           from pathlib import Path
           version = os.environ['VERSION']
           repo = os.environ['GITHUB_REPOSITORY']
-          for name in ('compose.yaml', 'compose.nas.yaml'):
-              assert 'ghcr.io/' + repo + ':' + version in Path(name).read_text(), name + ' version mismatch'
           assert '/releases/tag/' + os.environ['GITHUB_REF_NAME'] in Path('README.md').read_text()
           changelog = Path('CHANGELOG.md').read_text()
           notes = changelog.split('## ' + os.environ['GITHUB_REF_NAME'] + ' ', 1)[1].split('\n## ', 1)[0]

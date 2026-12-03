@@ -91,6 +91,15 @@ class ProfileFeedTests(unittest.TestCase):
             safe_file(self.store,'@legacy/../data/config/archive.sqlite3')
         self.assertEqual(self.store.query('SELECT count(*) n FROM tasks')[0]['n'],0)
 
+    def test_legacy_avatar_uses_a_valid_extended_image_field(self):
+        base=Path(self.tmp.name)/'legacy'; folder=base/'Example'; folder.mkdir(parents=True)
+        url='https://pbs.twimg.com/profile_images/123/avatar.jpg'
+        data={'tweet_id':123,'author':{'name':'Example','profile_image':'https://example.invalid/a.jpg',
+              'profile_image_url_https':url},'content':'含头像的旧帖子'}
+        (folder/'Example_123.json').write_text(json.dumps(data),encoding='utf-8')
+        import_legacy(self.store,base)
+        self.assertEqual(self.store.query("SELECT avatar_url FROM bloggers WHERE user='example'")[0]['avatar_url'],url)
+
     def test_avatar_validation_and_cached_local_file(self):
         self.assertTrue(avatar_url_ok('https://pbs.twimg.com/profile_images/1/a.jpg'))
         for value in ('http://pbs.twimg.com/profile_images/a','https://evil.test/a','https://pbs.twimg.com:999/a','https://name@pbs.twimg.com/profile_images/a',{},'https://pbs.twimg.com/x'):
