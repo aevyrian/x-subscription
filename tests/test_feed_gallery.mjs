@@ -11,7 +11,7 @@ for (const [attribute, files] of [
 ]) {
   const matched = [...index.matchAll(new RegExp(attribute + '="/static/([^"?]+)\\?v=\\d{8}(?:v|-x)\\d+"([^>]*)>', 'g'))];
   assert.deepEqual(matched.map(match => match[1]), files);
-  assert.ok(matched.every(match => match[0].includes('?v=20261129-x11"')));
+  assert.ok(matched.every(match => match[0].includes('?v=20261204-x13"')));
   if (attribute === 'src') assert.ok(matched.every(match => /\bdefer\b/.test(match[2])));
 }
 assert.equal((index.match(/<header id="view-header" class="masthead">/g) || []).length, 1);

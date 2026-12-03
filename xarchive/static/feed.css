@@ -310,6 +310,7 @@
 .feed-archive-facts div { min-width: 0; }
 .feed-archive-facts dt { font-size: .72rem; color: var(--muted); }
 .feed-archive-facts dd { margin: 3px 0 0; color: var(--ink); font-size: .82rem; overflow-wrap: anywhere; }
+.feed-detail-recheck { min-block-size: 40px; }
 .feed-more-authors { padding: 0 clamp(16px,3vw,26px) 12px; }
 .feed-more-authors > summary { padding: 5px 0; color: var(--accent); font-size: .82rem; }
 .feed-more-authors .feed-person-result { padding-inline: 0; }

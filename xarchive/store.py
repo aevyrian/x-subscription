@@ -439,14 +439,7 @@ class Store:
                 (parsed['post_id'], source == 'maintenance_repair')).fetchone()
             existing = same_post or existing
         if existing:
-            if existing['status'] in ('queued', 'retry') and source != existing['source'] and (
-                    source == 'maintenance_repair' or source != 'scheduled' and existing['source'] == 'scheduled'):
-                due = existing['next_run'] if source == 'maintenance_repair' else time.time()
-                db.execute('UPDATE tasks SET source=?,next_run=? WHERE id=?', (source, due, existing['id']))
-                existing = db.execute('SELECT * FROM tasks WHERE id=?', (existing['id'],)).fetchone()
-            if repair_targets:
-                self._attach_repair(db, existing, repair_targets)
-            return dict(existing), True
+            return self._reuse_task(db, existing, source, repair_targets), True
         identifier, now = uuid.uuid4().hex, time.time()
         since_id = None
         if kind == 'history' and not blogger['high_water_id']:
@@ -465,6 +458,37 @@ class Store:
         if repair_targets:
             self._attach_repair(db, task, repair_targets)
         return dict(task), False
+
+    def _reuse_task(self, db, existing, source, repair_targets=()):
+        if existing['status'] in ('queued', 'retry') and source != existing['source'] and (
+                source == 'maintenance_repair' or source != 'scheduled' and existing['source'] == 'scheduled'):
+            due = existing['next_run'] if source == 'maintenance_repair' else time.time()
+            db.execute('UPDATE tasks SET source=?,next_run=? WHERE id=?', (source, due, existing['id']))
+            existing = db.execute('SELECT * FROM tasks WHERE id=?', (existing['id'],)).fetchone()
+        if repair_targets:
+            self._attach_repair(db, existing, repair_targets)
+        return dict(existing)
+
+    def submit_website_post(self, parsed, source, *, recheck=False):
+        """Deduplicate by the post's stored identity, not a possibly changed handle."""
+        with self.connect() as db:
+            db.execute('BEGIN IMMEDIATE')
+            post_id = parsed['post_id']
+            existing = db.execute("""SELECT * FROM tasks WHERE post_id=?
+                AND status IN ('running','queued','retry','awaiting_confirmation','succeeded')
+                ORDER BY CASE status WHEN 'running' THEN 0 WHEN 'succeeded' THEN 2 ELSE 1 END,
+                         created DESC,id DESC LIMIT 1""", (post_id,)).fetchone()
+            if existing and existing['status'] != 'succeeded':
+                task = self._reuse_task(db, existing, source)
+                return task, True, {'kind': 'pending', 'task_id': task['id']}
+            if not recheck:
+                archived = db.execute('SELECT id FROM posts WHERE id=?', (post_id,)).fetchone()
+                if archived:
+                    return existing, True, {'kind': 'archived', 'post_id': archived['id']}
+                if existing:
+                    return existing, True, {'kind': 'completed', 'task_id': existing['id']}
+            task, duplicate = self.submit(parsed['url'], source=source, db=db)
+            return task, duplicate, None
 
     @staticmethod
     def _attach_repair(db, task, targets):
@@ -526,7 +550,8 @@ class Store:
             return 0
         with self.connect() as db:
             db.execute('BEGIN IMMEDIATE')
-            if self._cooldown_until(db) > now or pool is not None and pool.effective_cooldown_until(now, db=db) > now:
+            if self._cooldown_until(db) > now or (pool is not None
+                    and pool.effective_cooldown_until(now, db=db, keep_dispatch_gate=True) > now):
                 return 0
             self._spread_overdue(db, now)
             dispatch = db.execute("SELECT value FROM settings WHERE key IN ('scheduled_dispatch_after','scheduled_claim_after')").fetchall()
@@ -708,18 +733,19 @@ class Store:
         return {name: sum(grouped.get(status, 0) for status in statuses) if statuses else sum(grouped.values())
                 for name, statuses in TASK_FILTERS.items()}
 
-    def list_tasks(self, task_filter='all', q='', limit=100, offset=0):
+    def list_tasks(self, task_filter='all', q='', limit=100, offset=0, *, project=None):
         query_where, query_args = task_selection('all', q)
         where, args = task_selection(task_filter, q)
         with self.connect() as db:
             db.execute('BEGIN')
             counts = self._task_counts(db, query_where, query_args)
-            items = [public_task(row) for row in db.execute(TASK_LIST_SELECT + where + ' ORDER BY created DESC,id DESC LIMIT ? OFFSET ?',
+            present = project(db) if project else public_task
+            items = [present(row) for row in db.execute(TASK_LIST_SELECT + where + ' ORDER BY created DESC,id DESC LIMIT ? OFFSET ?',
                                                      [*args, max(1, min(limit, 200)), max(0, offset)])]
             return {'items': items, 'total': counts[task_filter], 'counts': counts,
                     'cooldown_until': self._cooldown_until(db)}
 
-    def task_overview(self, limit=12):
+    def task_overview(self, limit=12, *, project=None):
         tiers = (
             (('running',), 'started DESC,created DESC'),
             (('awaiting_confirmation',), 'created DESC'),
@@ -731,6 +757,7 @@ class Store:
         with self.connect() as db:
             db.execute('BEGIN')
             counts = self._task_counts(db)
+            present = project(db) if project else public_task
             items = []
             # Status tiers are disjoint and task IDs are unique within this snapshot.
             for statuses, order in tiers:
@@ -738,7 +765,7 @@ class Store:
                 if remaining <= 0:
                     break
                 slots = ','.join('?' for _ in statuses)
-                items.extend(public_task(row) for row in db.execute(
+                items.extend(present(row) for row in db.execute(
                     f'{TASK_LIST_SELECT} WHERE status IN ({slots}) ORDER BY {order},id DESC LIMIT ?',
                     (*statuses, remaining)))
             return {'counts': counts, 'cooldown_until': self._cooldown_until(db), 'items': items}

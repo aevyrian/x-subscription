@@ -17,31 +17,40 @@ function taskCountSummary(r){return r.post_id||r.media_posts==null?'':`${r.total
 function taskResult(r){
   const view=window.xarchiveQueue?.taskView?.(r,Date.now(),taskCooldownUntil?taskCooldownUntil*1000:undefined);
   if(view)return view.result;
-  if(r.wait_reason)return r.wait_reason;
+  if(r.wait_reason&&['queued','retry','awaiting_confirmation'].includes(r.status))return r.wait_reason;
   if(r.status==='failed'&&r.error)return r.error;
   if(r.status==='awaiting_confirmation')return '历史含媒体帖子超过 1000 条，请选择下载范围；其他任务可继续。';
   const taskNext=Math.max(r.next_run||0,r.cooldown_until||0),next=Math.max(taskNext,taskCooldownUntil);
   if(['queued','retry'].includes(r.status)&&taskCooldownUntil>Date.now()/1000)return 'X 账号限流，整个队列等待至 '+date(next)+'；任务已保留。';
   if(['queued','retry'].includes(r.status)&&r.cooldown_scope==='task'&&taskNext>Date.now()/1000)return '仅此任务等待至 '+date(taskNext)+(r.cooldown_reason?'：'+r.cooldown_reason:'')+'；其他任务可继续。';
-  return r.status==='running'?(r.scanned_posts?`已读取 ${r.scanned_posts} 条帖子，已处理 ${r.progress} 条帖子。`:'正在连接 X，读取帖子…'):r.status==='succeeded'?(r.new_posts||r.new_media?`本次新增 ${r.new_posts} 篇帖子、${r.new_media} 份媒体。`:'检查完成，没有新增内容。'):r.status==='queued'?(next>Date.now()/1000?'已入队，计划于 '+date(next)+' 开始。':'等待前面的任务完成。'):r.status==='retry'?'将于 '+date(next)+' 再试一次。':r.status==='cancelled'?(r.history_choice==='skip'?'已跳过历史抓取，订阅和增量更新保持不变。':'任务已取消，已保存的内容会保留。'):'本次下载未完成，可以重试。';
+  return r.status==='running'?(r.scanned_posts?`已读取 ${r.scanned_posts} 条帖子，已处理 ${r.progress} 条帖子。`:'正在连接 X，读取帖子…'):r.status==='succeeded'?(r.new_posts||r.new_media?`本次新增 ${r.new_posts} 篇帖子、${r.new_media} 份媒体。`:'检查完成，没有新增内容。'):r.status==='queued'?(next>Date.now()/1000?'已入队，'+date(next)+' 后可领取。':'已入队，等待处理。'):r.status==='retry'?(next>Date.now()/1000?date(next)+' 后重试。':'等待自动重试。'):r.status==='cancelled'?(r.history_choice==='skip'?'已跳过历史抓取，订阅和增量更新保持不变。':'任务已取消，已保存的内容会保留。'):'本次下载未完成，可以重试。';
 }
 function taskBadge(r){return `<span class="badge ${esc(r.status)}">${esc(window.xarchiveQueue?.taskView?.(r)?.statusLabel??r.status_label??statuses[r.status]??r.status)}</span>`;}
-function taskActions(r,compact=false){
-  const active=taskActive(r)||r.status==='awaiting_confirmation',id=esc(r.id),allowed=window.xarchiveQueue?.taskView?.(r)?.actions??r.actions??{};
-  const canConfirm=allowed.can_confirm??r.status==='awaiting_confirmation';
-  const retry=(allowed.can_retry??(['failed','cancelled','retry'].includes(r.status)&&r.history_choice!=='skip'))
-    ?`<button class="task-retry" data-action="retry" data-id="${id}">重试</button>`:'';
-  const cancel=(allowed.can_cancel??(active||r.status==='failed'))?`<button data-action="cancel" data-id="${id}">取消</button>`:'';
-  const again=(allowed.can_check_again??r.status==='succeeded')?`<button class="task-retry" data-action="download-task" data-id="${id}">再次检查</button>`:'';
+function taskActionFlags(r){
+  const active=taskActive(r)||r.status==='awaiting_confirmation',allowed=window.xarchiveQueue?.taskView?.(r)?.actions??r.actions??{};
+  return {confirm:allowed.can_confirm??r.status==='awaiting_confirmation',
+    retry:allowed.can_retry??(['failed','cancelled','retry'].includes(r.status)&&r.history_choice!=='skip'),
+    cancel:allowed.can_cancel??(active||r.status==='failed'),
+    again:allowed.can_check_again??r.status==='succeeded',
+    remove:allowed.can_delete??!active};
+}
+function taskActions(r,compact=false,stable=false){
+  const id=esc(r.id),allowed=taskActionFlags(r);
+  const control=(key,action,label,attrs='')=>allowed[key]||stable
+    ?`<button type="button"${attrs} data-action="${action}" data-id="${id}"${stable?` data-task-when="${key}"${allowed[key]?'':' hidden'}`:''}>${label}</button>`:'';
+  const retry=control('retry','retry','重试',' class="task-retry"');
+  const cancel=control('cancel','cancel','取消');
+  const again=control('again','download-task','再次检查',' class="task-retry"');
   if(compact){
-    const pending=canConfirm;
+    const pending=allowed.confirm;
     const quick=pending?cancel:retry||again||cancel;
     return `<button class="${pending?'primary':'quiet'}" data-action="task-select" data-id="${id}">${pending?'选择范围':'详情'}</button>`+quick;
   }
   return `<button data-action="user" data-user="${esc(r.user)}">查看归档</button>`
-    +(canConfirm?`<button class="primary" data-action="confirm-history" data-id="${id}" data-choice="all">全部分批下载</button><button data-action="confirm-history" data-id="${id}" data-choice="recent300">最近 300 条含媒体</button><button class="quiet" data-action="confirm-history" data-id="${id}" data-choice="skip">跳过历史抓取</button>`:'')
-    +retry+cancel+again
-    +((allowed.can_delete??!active)?`<button class="quiet danger" data-action="delete" data-id="${id}">删除记录</button>`:'');
+    +control('confirm','confirm-history','全部分批下载',' class="primary" data-choice="all"')
+    +control('confirm','confirm-history','最近 300 条含媒体',' data-choice="recent300"')
+    +control('confirm','confirm-history','跳过历史抓取',' class="quiet" data-choice="skip"')
+    +retry+cancel+again+control('remove','delete','删除记录',' class="quiet danger"');
 }
 function taskProgressSummary(r){
   const summary=window.xarchiveQueue?.taskView?.(r)?.progressSummary??r.progress_summary;
@@ -61,15 +70,22 @@ function taskProgress(r){
   const moving=percent===null&&r.status==='running';
   return `<div class="task-progress${moving?' task-progress-moving':''}"><progress class="task-progress-bar" aria-label="帖子下载进度" aria-valuetext="${label}${percent===null?'':` · ${percent}%`}"${moving?'':` value="${percent??0}"`} max="100"></progress></div>${r.task_kind==='history'?`<p class="task-meta">${label}</p>`:''}`;
 }
-function taskDetails(r){
+function taskDetailResult(r){
+  const count=taskCountSummary(r);
+  return `${taskBadge(r)}<p>${esc(taskResult(r))}</p>${count?`<p>${esc(count)}</p>`:''}${r.error?`<p class="error">${esc(r.error)}</p>`:''}${taskProgress(r)}${taskProgressSummary(r)}`;
+}
+function taskDetailFields(r){
   const lane=r.lane==='fast'?'快通道':r.lane==='slow'?'慢通道':'';
-  return `<div class="task-detail-identity">${avatar(r.user)}<div><h3>@${esc(r.user)}</h3>${xLink(r.user,r.post_id)}<span class="muted small">${esc(taskScope(r))}</span></div></div><div class="task-detail-result">${taskBadge(r)}<p>${esc(taskResult(r))}</p>${taskCountSummary(r)?`<p>${esc(taskCountSummary(r))}</p>`:''}${r.error?`<p class="error">${esc(r.error)}</p>`:''}${taskProgress(r)}${taskProgressSummary(r)}</div><dl class="task-detail-fields"><dt>添加时间</dt><dd>${date(r.created)}</dd><dt>开始时间</dt><dd>${r.started?date(r.started):'尚未开始'}</dd>${lane?`<dt>下载通道</dt><dd><span class="badge">${lane}</span></dd>`:''}<dt>尝试次数</dt><dd>${r.attempts} 次</dd>${r.status==='retry'?`<dt>下次重试</dt><dd>${date(r.next_run)}</dd>`:''}${r.post_id?`<dt>帖子 ID</dt><dd>${esc(r.post_id)}</dd>`:''}<dt>已有归档</dt><dd>${r.archive_posts} 篇帖子</dd><dt>任务编号</dt><dd class="task-id">${esc(r.id)}</dd></dl><div class="actions">${taskActions(r)}</div><p class="task-detail-note">已保存的文件会自动跳过；取消本次任务不会移除更新计划。</p>`;
+  return `<dt>添加时间</dt><dd>${date(r.created)}</dd><dt>开始时间</dt><dd>${r.started?date(r.started):'尚未开始'}</dd>${lane?`<dt>下载通道</dt><dd><span class="badge">${lane}</span></dd>`:''}<dt>尝试次数</dt><dd>${r.attempts} 次</dd>${r.status==='retry'?`<dt>下次重试</dt><dd>${date(r.next_run)}</dd>`:''}${r.post_id?`<dt>帖子 ID</dt><dd>${esc(r.post_id)}</dd>`:''}<dt>已有归档</dt><dd>${r.archive_posts??'—'} 篇帖子</dd><dt>任务编号</dt><dd class="task-id">${esc(r.id)}</dd>`;
+}
+function taskDetails(r){
+  return `<div class="task-detail-identity">${avatar(r.user)}<div><h3>@${esc(r.user)}</h3>${xLink(r.user,r.post_id)}<span class="muted small">${esc(taskScope(r))}</span></div></div><div class="task-detail-result" aria-live="polite">${taskDetailResult(r)}</div><dl class="task-detail-fields">${taskDetailFields(r)}</dl><div class="actions">${taskActions(r,false,true)}</div><p class="task-detail-note">已保存的文件会自动跳过；取消本次任务不会移除更新计划。</p>`;
 }
 function taskCard(r){
   const glyphs={running:'refresh',succeeded:'check',failed:'close',retry:'refresh',awaiting_confirmation:'calendar'};
   const error=r.status==='failed';
   const counts=r.status==='awaiting_confirmation'?taskCountSummary(r):'';
-  return `<article class="task-card ${esc(r.status)}" data-task-id="${esc(r.id)}">
+  return `<article class="task-card ${esc(r.status)}" data-task-id="${esc(r.id)}"${state.task===r.id?' data-task-target':''}>
     <span class="task-icon">${icon(glyphs[r.status]||'download')}</span>
     <div class="task-identity"><div class="task-author"><label class="task-select-label"><input type="checkbox" data-task-bulk-select="${esc(r.id)}" aria-label="选择 @${esc(r.user)} 的任务 ${esc(r.id)}"${taskBulkSelected.has(String(r.id))?' checked':''}></label><button type="button" class="task-author-link" data-action="user" data-user="${esc(r.user)}">@${esc(r.user)}</button>${xLink(r.user,r.post_id)}</div>
       <p class="task-meta">${esc(taskScope(r))} · ${date(r.created)}</p></div>
@@ -263,11 +279,38 @@ function patchTaskList(cards,markup){
 function taskInteractionActive(){
   return !!(document.querySelector('dialog[open]')||document.activeElement?.matches?.('input,select,textarea,[contenteditable]'));
 }
+async function pollTaskDetail(selection){
+  if(!selection||!linkedTask||selection.pending||!taskDetailCurrent(selection))return;
+  selection.pending=true;
+  const dialog=$('task-dialog'),current=()=>dialog.open&&taskDetailCurrent(selection)&&!taskMutationBusy;
+  try{
+    const {task}=await api('/tasks/'+encodeURIComponent(selection.id),'GET',undefined,selection.controller.signal);
+    if(!current()||task?.id!==selection.id)return;
+    linkedTask={archive_posts:linkedTask.archive_posts,...task};
+    taskItems=taskItems.map(item=>item.id===task.id?linkedTask:item);
+    const content=$('task-dialog-content'),allowed=taskActionFlags(linkedTask);
+    for(const [selector,markup] of [['.task-detail-result',taskDetailResult(linkedTask)],['.task-detail-fields',taskDetailFields(linkedTask)]]){
+      const node=content.querySelector(selector);
+      if(node&&node.innerHTML!==markup)node.innerHTML=markup;
+    }
+    for(const button of content.querySelectorAll('[data-task-when]')){
+      const hidden=!allowed[button.dataset.taskWhen];
+      if(hidden&&!button.hidden&&button===document.activeElement)dialog.querySelector('[data-close]')?.focus({preventScroll:true});
+      button.hidden=hidden;
+    }
+  }catch(error){
+    if(error.status===404&&current()){
+      dialog.close();clearTaskDetailSelection();toast('这条下载记录已不存在。');
+    }
+  }finally{selection.pending=false;}
+}
 async function pollTasksView(){
   if(state.view!=='tasks')return;
   updateTaskCooldown();
+  if(taskMutationBusy)return;
+  if($('task-dialog').open)return pollTaskDetail(taskDetailSelection);
   const sequence=renderSequence,view=state;
-  if(taskPoll===sequence||taskMutationBusy||!taskSelectionReady&&!taskLoadError||taskInteractionActive())return;
+  if(taskPoll===sequence||!taskSelectionReady&&!taskLoadError||taskInteractionActive())return;
   taskPoll=sequence;
   try{
     const data=await taskRequest(routeController?.signal);

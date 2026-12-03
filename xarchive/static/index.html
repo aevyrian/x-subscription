@@ -6,21 +6,21 @@
   <meta name="color-scheme" content="light dark">
   <title>拾存 · 私人归档</title>
   <link rel="icon" href="data:,">
-  <link rel="stylesheet" href="/static/style.css?v=20261129-x11">
-  <link rel="stylesheet" href="/static/feed.css?v=20261129-x11">
-  <link rel="stylesheet" href="/static/profile.css?v=20261129-x11">
-  <link rel="stylesheet" href="/static/management.css?v=20261129-x11">
-  <link rel="stylesheet" href="/static/queue.css?v=20261129-x11">
-  <link rel="stylesheet" href="/static/viewer.css?v=20261129-x11">
-  <link rel="stylesheet" href="/static/x-theme.css?v=20261129-x11">
-  <script src="/static/viewer.js?v=20261129-x11" defer></script>
-  <script src="/static/video_player.js?v=20261129-x11" defer></script>
-  <script src="/static/feed.js?v=20261129-x11" defer></script>
-  <script src="/static/profile.js?v=20261129-x11" defer></script>
-  <script src="/static/export_studio.js?v=20261129-x11" defer></script>
-  <script src="/static/management.js?v=20261129-x11" defer></script>
-  <script src="/static/queue.js?v=20261129-x11" defer></script>
-  <script src="/static/app.js?v=20261129-x11" defer></script>
+  <link rel="stylesheet" href="/static/style.css?v=20261204-x13">
+  <link rel="stylesheet" href="/static/feed.css?v=20261204-x13">
+  <link rel="stylesheet" href="/static/profile.css?v=20261204-x13">
+  <link rel="stylesheet" href="/static/management.css?v=20261204-x13">
+  <link rel="stylesheet" href="/static/queue.css?v=20261204-x13">
+  <link rel="stylesheet" href="/static/viewer.css?v=20261204-x13">
+  <link rel="stylesheet" href="/static/x-theme.css?v=20261204-x13">
+  <script src="/static/viewer.js?v=20261204-x13" defer></script>
+  <script src="/static/video_player.js?v=20261204-x13" defer></script>
+  <script src="/static/feed.js?v=20261204-x13" defer></script>
+  <script src="/static/profile.js?v=20261204-x13" defer></script>
+  <script src="/static/export_studio.js?v=20261204-x13" defer></script>
+  <script src="/static/management.js?v=20261204-x13" defer></script>
+  <script src="/static/queue.js?v=20261204-x13" defer></script>
+  <script src="/static/app.js?v=20261204-x13" defer></script>
 </head>
 <body>
   <p id="startup" class="startup loading-state" role="status">正在打开归档…</p>
@@ -263,5 +263,12 @@
     </form>
   </dialog>
   <div id="toast" class="toast" role="status" hidden></div>
+  <aside id="intake-notice" class="toast intake-notice" aria-label="提交结果" hidden>
+    <p id="intake-notice-text" role="status"></p>
+    <div class="intake-notice-actions">
+      <button id="intake-notice-open" type="button"></button>
+      <button id="intake-notice-dismiss" type="button">关闭</button>
+    </div>
+  </aside>
 </body>
 </html>

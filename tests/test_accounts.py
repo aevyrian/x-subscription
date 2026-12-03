@@ -65,6 +65,31 @@ class AccountMigrationTests(unittest.TestCase):
 
 
 class AccountPoolTests(unittest.TestCase):
+    def test_effective_wait_combines_shared_with_preferred_or_earliest_eligible(self):
+        self.pool.update_account('primary', cookies_raw=COOKIE)
+        secondary = self.pool.create_account('备用', 'auth_token=another-fixture')
+        self.store.execute("UPDATE x_accounts SET cooldown_until=140 WHERE id='primary'")
+        self.store.execute('UPDATE x_accounts SET cooldown_until=125 WHERE id=?', (secondary['id'],))
+        self.store.set_setting('x_shared_rate_limit_until', 120)
+        for preferred, expected in ((None, 125), ('primary', 140), (secondary['id'], 125), ('missing', 0)):
+            with self.subTest(shared='shorter', preferred=preferred):
+                self.assertEqual(self.pool.effective_cooldown_until(110, preferred_id=preferred), expected)
+        self.store.set_setting('x_shared_rate_limit_until', 130)
+        self.assertEqual(self.pool.effective_cooldown_until(110), 130)
+        self.assertEqual(self.pool.effective_cooldown_until(110, preferred_id='primary'), 140)
+        self.assertEqual(self.pool.effective_cooldown_until(110, preferred_id=secondary['id']), 130)
+        self.store.set_setting('x_shared_rate_limit_until', 150)
+        self.assertEqual(self.pool.effective_cooldown_until(110), 150)
+        self.assertEqual(self.pool.effective_cooldown_until(110, preferred_id='primary'), 150)
+        self.assertEqual(self.pool.effective_cooldown_until(150), 0)
+        self.store.set_setting('x_shared_rate_limit_until', 120)
+        self.assertEqual(self.pool.effective_cooldown_until(126), 0)
+        self.assertEqual(self.pool.effective_cooldown_until(126, preferred_id='primary'), 140)
+        self.pool.update_account(secondary['id'], enabled=False)
+        self.store.execute("UPDATE x_accounts SET auth_state='invalid' WHERE id='primary'")
+        self.assertEqual(self.pool.effective_cooldown_until(110), 0)
+        self.assertEqual(self.pool.effective_cooldown_until(110, preferred_id='primary'), 0)
+
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)

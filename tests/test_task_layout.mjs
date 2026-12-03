@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
+import { test } from 'node:test';
 
 const staticRoot = new URL('../xarchive/static/', import.meta.url);
 const markup = fs.readFileSync(new URL('index.html', staticRoot), 'utf8');
@@ -30,7 +31,7 @@ function harness(saved, denied=false) {
     append(child){child.parentElement=this;}, insertBefore(child){this.append(child);}, before(child){child.parentElement=this.parentElement;},
     querySelector:selector=>node(selector),querySelectorAll:()=>[],addEventListener(){},
     classList:{items:new Set(),toggle(name,on){if(on)this.items.add(name);else this.items.delete(name);},contains(name){return this.items.has(name);}},
-    setAttribute(name,value){this[name]=value;},showModal(){this.open=true;},close(){this.open=false;}});
+    setAttribute(name,value){this[name]=value;},showModal(){this.open=true;},close(){const wasOpen=this.open;this.open=false;if(wasOpen)this.onclose?.();}});
   const node = id => {if(!nodes.has(id))nodes.set(id,element());return nodes.get(id);};
   node('.task-bulk-actions').parentElement={insertAdjacentHTML(){}};
   const layouts = ['a','b'].map(layout=>element({layout}));
@@ -180,7 +181,8 @@ for(const surface of ['taskCard(record)','taskDetails(record)','profileTaskDetai
   assert.match(html,/仅此任务冷却/);
   assert.match(html,/已扫描 18 条， 总帖数未知/);
   assert.match(html,/重试<\/button>/);
-  assert.doesNotMatch(html,/取消(?:任务)?<\/button>|删除记录<\/button>/);
+  const visible=html.replace(/<button\b[^>]*\shidden(?=[\s>])[^>]*>[^]*?<\/button>/g,'');
+  assert.doesNotMatch(visible,/取消(?:任务)?<\/button>|删除记录<\/button>/);
 }
 
 for(const operation of ['delete','retry','cancel']){
@@ -354,6 +356,7 @@ const intake=harness();intake.node('intake-url').value='https://x.com/example/st
 intake.run(`location.search='?view=bloggers';addNotices=[];window.xarchiveQueue={notifyQueued:data=>addNotices.push(data)};`);
 await intake.node('intake-form').onsubmit({preventDefault(){},submitter:{disabled:false}});
 assert.equal(intake.calls.find(call=>call.method==='POST').body.schedule,'once','A single post never starts an automatic schedule');
+assert.equal(intake.calls.find(call=>call.method==='POST').body.on_duplicate,'reuse');
 assert.equal(intake.context.location.search,'?view=bloggers','Adding a post keeps the current route');
 assert.deepEqual(intake.calls.map(call=>call.path),['/tasks']);
 assert.equal(intake.run('addNotices.length'),1);
@@ -370,6 +373,191 @@ app.calls.length=0;
 await app.run(`action({dataset:{action:'download-task',id:'single-post'}})`);
 assert.equal(app.calls.find(call=>call.method==='POST').body.url,'https://x.com/example/status/123','Checking one post must keep the original target');
 assert.equal(app.calls.find(call=>call.method==='POST').body.mode,'download','Checking a saved task preserves the existing download intake');
+assert.equal(app.calls.find(call=>call.method==='POST').body.on_duplicate,'recheck','Explicit recheck must remain available');
+
+await test('重复提交精确定位不在当前筛选或分页的任务，并读到点击时的真实状态',async()=>{
+  const duplicate=harness();
+  duplicate.run(`state={view:'tasks',offset:150};location.search='?view=tasks&offset=150';taskFilter='done';taskQuery='@someone';
+    const originalApi=api;
+    const old={id:'hidden-task',user:'fixture',post_id:'123',status:'running',progress:0,created:1792756800};
+    api=async(path,method,body)=>{
+      if(path==='/tasks/hidden-task'){calls.push({path,method});return {task:old};}
+      if(path.startsWith('/tasks?')&&new URLSearchParams(path.split('?')[1]).get('q')==='hidden-task'){
+        calls.push({path,method});return {items:[old],total:1,counts:{all:1,active:1}};
+      }
+      return originalApi(path,method,body);
+    };
+    notifyQueued({duplicate:true,outcome:{kind:'pending',task_id:'hidden-task'},task:{id:'hidden-task',status:'queued'}});
+  `);
+  assert.match(duplicate.node('intake-notice-text').textContent,/已在队列.*未重复添加/);
+  assert.equal(duplicate.node('intake-notice-open').focused,true);
+  await duplicate.node('intake-notice-open').onclick();
+  assert.equal(duplicate.context.location.search,'?view=tasks&task=hidden-task');
+  assert.match(duplicate.node('content').innerHTML,/data-task-id="hidden-task" data-task-target/);
+  assert.match(duplicate.node('task-dialog-content').innerHTML,/下载中/);
+  assert.equal(duplicate.node('task-dialog').open,true);
+  assert.deepEqual(duplicate.calls.map(call=>call.path),['/tasks/hidden-task','/tasks?filter=all&q=hidden-task&limit=50&offset=0']);
+  assert.ok(duplicate.calls.every(call=>call.method!=='POST'));
+  await duplicate.run("navigate('tasks')");
+  assert.equal(duplicate.run('taskQuery'),'');
+});
+
+await test('归档重复只打开真实帖子，缺失时保留现场且旧请求不会覆盖新提示',async()=>{
+  const archive=harness();
+  archive.run(`state={view:'bloggers'}; location.search='?view=bloggers';
+    api=async(path,method)=>{calls.push({path,method});return {items:[{id:'123'}]};};
+    navigate=async(view,values)=>{calls.push({view,values});posts.set('123',{id:'123'});return true;};
+    notifyQueued({duplicate:true,task:null,outcome:{kind:'archived',post_id:'123'},archive_path:'javascript:alert(1)'});
+  `);
+  assert.equal(archive.node('intake-notice-open').textContent,'查看归档帖子');
+  assert.match(archive.node('intake-notice-text').textContent,/已归档/);
+  await archive.node('intake-notice-open').onclick();
+  assert.equal(archive.calls[0].path,'/posts?post=123&limit=1&include_bloggers=false');
+  assert.equal(archive.calls[1].view,'archive');
+  assert.equal(archive.calls[1].values.post,'123');
+  archive.calls.length=0;
+  archive.run(`api=async(path)=>{calls.push({path});return {items:[]};};notifyQueued({duplicate:true,outcome:{kind:'archived',post_id:'124'}});`);
+  await archive.node('intake-notice-open').onclick();
+  assert.equal(archive.calls.length,1);
+  assert.match(archive.node('intake-notice-text').textContent,/归档帖子已不存在/);
+  assert.equal(archive.node('intake-notice-open').hidden,true);
+  assert.equal(archive.node('intake-notice-dismiss').focused,true);
+  archive.run(`
+    let resolveOld;api=()=>new Promise(resolve=>{resolveOld=resolve;});
+    notifyQueued({duplicate:true,outcome:{kind:'archived',post_id:'125'}});
+    oldNotice=$('intake-notice-open').onclick();
+    notifyQueued({duplicate:true,outcome:{kind:'completed',task_id:'completed'}});
+    resolveOld({items:[{id:'125'}]});
+  `);
+  await archive.run('oldNotice');
+  assert.match(archive.node('intake-notice-text').textContent,/完成记录.*未找到归档/);
+  assert.equal(archive.node('intake-notice-open').textContent,'定位下载任务');
+  assert.equal(archive.calls.length,1,'较早的读取不能执行跳转');
+});
+
+await test('被删除的重复任务不跳转，可疑目标和未验证文案不会变成链接',async()=>{
+  const missing=harness();
+  missing.run(`
+    api=async()=>{throw Object.assign(Error('<img src=x onerror=alert(1)>'),{status:404});};
+    notifyQueued({duplicate:true,task:{id:'existing'},archive_path:'javascript:alert(1)'});
+  `);
+  await missing.node('intake-notice-open').onclick();
+  assert.equal(missing.context.location.search,'?view=tasks');
+  assert.equal(missing.node('intake-notice-open').hidden,true);
+  assert.equal(missing.node('intake-notice-text').textContent,'这条下载记录已不存在。');
+  missing.run(`notifyQueued({duplicate:true,outcome:{kind:'archived',post_id:'../not-a-post'}});`);
+  assert.equal(missing.node('intake-notice-open').hidden,true);
+});
+
+await test('详情使用已有定时刷新进度和终态，保留可继续操作的按钮和键盘焦点',async()=>{
+  const details=harness(),content=details.node('task-dialog-content');
+  const keep=details.node('demo-view-archive'),cancel=details.node('demo-cancel'),remove=details.node('demo-delete');
+  cancel.dataset.taskWhen='cancel';remove.dataset.taskWhen='remove';remove.hidden=true;keep.disabled=true;
+  content.querySelectorAll=()=>[cancel,remove];
+  details.context.document.activeElement=keep;
+  await details.run(`
+    initial={...fixture[0],status:'queued',wait_reason:'等待账号等候',progress:0};
+    current={...initial};taskItems=[initial];
+    api=async(path,method)=>{calls.push({path,method});return {task:current};};
+    showTaskSelection(initial.id);
+  `);
+  const originalMarkup=content.innerHTML;
+  details.run(`current={...initial,status:'running',wait_reason:'',progress:8,scanned_posts:9,progress_summary:'已扫描 9 条帖子'};`);
+  await details.intervals[0]();
+  assert.deepEqual(details.calls.map(call=>call.path),['/tasks/running-id']);
+  assert.match(details.node('.task-detail-result').innerHTML,/下载中|正在下载/);
+  assert.match(details.node('.task-detail-result').innerHTML,/8 条帖子/);
+  details.run(`current={...current,status:'succeeded',wait_reason:'等待账号等候',new_posts:2};`);
+  await details.intervals[0]();
+  assert.match(details.node('.task-detail-result').innerHTML,/已完成.*新增 2 篇帖子/);
+  assert.doesNotMatch(details.node('.task-detail-result').innerHTML,/等待账号等候|task-progress-bar/);
+  assert.equal(content.innerHTML,originalMarkup,'不会替换详情根节点');
+  assert.equal(details.context.document.activeElement,keep);
+  assert.equal(keep.disabled,true,'保留其他控件自己的禁用状态');
+  assert.equal(cancel.hidden,true);
+  assert.equal(remove.hidden,false);
+  assert.equal(details.intervals.length,1);
+});
+
+await test('详情丢弃关闭重开、切换选中任务与离页后晚到的旧响应',async()=>{
+  const details=harness();
+  await details.run(`
+    detailReads=[];
+    api=(path,method,body,signal)=>new Promise(resolve=>detailReads.push({path,signal,resolve}));
+    showTaskSelection('running-id');
+  `);
+  details.run(`oldPoll=pollTasksView(); duplicatePoll=pollTasksView();`);
+  assert.equal(details.run('detailReads.length'),1,'同一个详情不重叠请求');
+  await details.run(`$('task-dialog').close();showTaskSelection('running-id');`);
+  assert.equal(details.run('detailReads[0].signal.aborted'),true);
+  details.run(`newPoll=pollTasksView();`);
+  assert.equal(details.run('detailReads.length'),2);
+  details.run(`detailReads[1].resolve({task:{...fixture[0],status:'succeeded',new_posts:6}});`);
+  await details.run('newPoll');
+  details.run(`detailReads[0].resolve({task:{...fixture[0],status:'queued',wait_reason:'过期排队状态'}});`);
+  await details.run('oldPoll');
+  assert.match(details.node('.task-detail-result').innerHTML,/新增 6 篇帖子/);
+  assert.equal(details.run('linkedTask.status'),'succeeded');
+  assert.equal(details.run("taskItems.find(task=>task.id==='running-id').status"),'succeeded');
+  details.run(`pollBeforeSelection=pollTasksView();`);
+  await details.run(`showTaskSelection('failed-id');`);
+  details.run(`detailReads[2].resolve({task:{...fixture[0],status:'retry'}});`);
+  await details.run('pollBeforeSelection');
+  assert.equal(details.run('linkedTask.id'),'failed-id');
+  assert.match(details.node('task-dialog-content').innerHTML,/@chengstudio/);
+  details.run(`pollBeforeLeave=pollTasksView();state={view:'archive'};$('task-dialog').close();detailReads[3].resolve({task:{...fixture[1],status:'succeeded'}});`);
+  await details.run('pollBeforeLeave');
+  assert.equal(details.node('task-dialog').open,false);
+  assert.doesNotMatch(details.node('.task-detail-result').innerHTML,/检查完成/);
+});
+
+await test('上次对话框晚到的原生 close 事件不会取消仍在加载的新详情',async()=>{
+  const details=harness();
+  await details.run(`showTaskSelection('running-id');`);
+  details.node('task-dialog').open=false; // Browser has closed, but hasn't yet dispatched the close event.
+  details.run(`
+    api=(path,method,body,signal)=>new Promise(resolve=>{offPageRequest={path,signal,resolve};});
+    reopening=showTaskSelection('off-page',new AbortController().signal);
+  `);
+  details.node('task-dialog').onclose();
+  assert.equal(details.run('offPageRequest.signal.aborted'),false);
+  details.run(`offPageRequest.resolve({task:{...fixture[1],id:'off-page'}});`);
+  await details.run('reopening');
+  assert.equal(details.run('linkedTask.id'),'off-page');
+  assert.equal(details.node('task-dialog').open,true);
+});
+
+await test('归档详情只从可信的现有单帖渲染显式重查，连续激活只提交一次',async()=>{
+  const check=harness(),button=check.node('recheck-action');
+  button.dataset={action:'recheck-post',id:'9905'};
+  check.run(`
+    state={view:'archive',post:'9905'};
+    const saved={id:'9905',user:'current',display_name:'测试',url:'https://x.com/source/status/9905',media:[]};
+    posts.set(saved.id,saved);
+    api=(path,method,body)=>new Promise(resolve=>{calls.push({path,method,body});finishRecheck=resolve;});
+  `);
+  assert.match(check.run("postCard(saved,true)"),/data-action="recheck-post".*再次检查此帖/);
+  assert.doesNotMatch(check.run("postCard(saved,false)"),/recheck-post/);
+  assert.doesNotMatch(check.run("postCard({...saved,url:'https://x.com/source/status/9906'},true)"),/recheck-post/);
+  assert.doesNotMatch(check.run("postCard({...saved,url:'https://x.com.evil.test/source/status/9905'},true)"),/recheck-post/);
+  assert.deepEqual(check.calls,[],'渲染或打开详情不会写入队列');
+  check.context.button=button;
+  check.run('firstTap=action(button);secondTap=action(button);');
+  await check.run('secondTap');
+  assert.equal(button['aria-disabled'],'true');
+  assert.equal(check.calls.length,1);
+  const body=check.calls[0].body;
+  assert.equal(body.url,'https://x.com/source/status/9905');
+  assert.equal(body.on_duplicate,'recheck');
+  assert.equal(body.mode,'download');
+  check.run(`window.xarchiveQueue={notifyQueued(){}};finishRecheck({task:{id:'real-task'},duplicate:false});`);
+  await check.run('firstTap');
+  assert.equal(button['aria-disabled'],'false');
+  assert.match(check.node('toast').textContent,/已提交再次检查/);
+  check.run("state={view:'archive',post:'another'};");
+  await assert.rejects(check.run('action(button)'),/找不到这篇归档帖子/);
+  assert.equal(check.calls.length,1);
+});
 
 app.run(`location.search='?view=settings&section=updates';state={view:'settings',section:'updates'};api=async(path)=>path==='/settings/groups/capture'?{values:{proxy_configured:true}}:{proxy_configured:true,default_schedule:'monthly'}`);
 assert.match(await app.run('renderSettings()'),/id="proxy"/);

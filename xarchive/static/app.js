@@ -51,7 +51,8 @@ const cadence={three_days:'每三天一次',weekly:'每七天一次',monthly:'�
 const statuses={queued:'排队中',running:'正在下载',retry:'等待重试',awaiting_confirmation:'待确认',succeeded:'已完成',failed:'失败',cancelled:'已取消'};
 let state={},settings={},posts=new Map(),rows=new Map(),editSave,setupRequired=false,toastTimer,renderSequence=0,total=0,routeController;
 let taskItems=[],taskFilter='all',taskQuery='',selectedTask='',taskLoadError='',taskCounts={all:0,active:0,confirmation:0,attention:0,done:0},taskMutationBusy=false,taskSelectionReady=true,taskSearchTimer,taskCooldownUntil=0;
-let linkedTask;
+let linkedTask,taskDetailSelection,intakeNotice;
+const archiveRechecks=new Set();
 const planMutationBusy=new Set();
 // Only explicit pagination can reuse the rows belonging to a completed route.
 let directoryOwner;
@@ -70,6 +71,8 @@ async function api(path,method='GET',body,signal,query){
 function empty(title,text,add=false){return `<div class="empty"><h2>${esc(title)}</h2><p>${esc(text)}</p>${add?'<button class="primary" data-action="add">添加内容</button>':''}</div>`;}
 function showAuth(setup){
   window.xarchiveQueue?.destroy();
+  dismissIntakeNotice(false);
+  clearTaskDetailSelection();
   routeController?.abort();
   dismissPopup();
   closeCommand();
@@ -98,6 +101,7 @@ async function enter(){
   $('shell').classList.toggle('has-queue',Boolean(queue));
   const startQueue=queue?.init({
     api,
+    onDuplicate:showDuplicateIntake,
     onOpen:dismissPopup,
     openTasks:filter=>{
       if(state.view==='tasks')return $('main-content').focus({preventScroll:true});
@@ -112,7 +116,7 @@ async function enter(){
     },
     onTasksChanged:()=>{
       if($('shell').hidden||document.hidden)return;
-      if(state.view==='tasks'&&typeof pollTasksView==='function')return pollTasksView();
+      if(state.view==='tasks'&&!$('task-dialog').open&&typeof pollTasksView==='function')return pollTasksView();
       if(state.user&&state.tab==='downloads'&&typeof pollProfileDownloads==='function')return pollProfileDownloads();
     },
     onStats:data=>{
@@ -256,8 +260,14 @@ async function route(directoryRows,keepSnapshot=false){
   if(!keepSnapshot&&feed&&archiveKey(next)!==archiveKey(state))feedSnapshot=0;
   resetArchiveSurface();
   resetExports();
+  clearTaskDetailSelection();
+  if($('task-dialog').open)$('task-dialog').close();
   routeController?.abort();routeController=new AbortController();const signal=routeController.signal;
   const taskChanged=next.task&&(next.task!==state.task||next.view!==state.view);
+  if(state.view==='tasks'&&taskQuery===state.task&&next.task!==state.task)taskQuery='';
+  if(next.view==='tasks'&&taskChanged){
+    taskFilter='all';taskQuery=next.task;next.offset=0;
+  }
   state=next;const sequence=++renderSequence;
   const showTabs=archive&&archiveViews.includes(state.view)&&!state.post&&(!state.q||state.view!=='archive');
   const isHome=showTabs&&state.view==='archive';
@@ -284,7 +294,6 @@ async function route(directoryRows,keepSnapshot=false){
   $('content').setAttribute('aria-live',feed?'off':'polite');
   $('shell').classList.toggle('settings-view',!profile&&state.view==='settings');
   $('shell').classList.toggle('tasks-view',!profile&&state.view==='tasks');$('shell').classList.toggle('plans-view',!profile&&state.view==='subscriptions');$('task-controls').hidden=profile||state.view!=='tasks';
-  if(state.view!=='tasks')$('task-dialog').close();
   const activeNav=profile?'bloggers':state.view!=='videos'&&archiveViews.includes(state.view)?'archive':state.view;
   document.querySelectorAll('[data-nav]').forEach(b=>{
     const current=b.dataset.nav===activeNav;
@@ -343,7 +352,9 @@ async function route(directoryRows,keepSnapshot=false){
   if(state.view==='bloggers'||state.view==='subscriptions')pagination(total,30);
   if(state.view==='tasks'){
     pagination(total,50);
-    if(taskChanged)await showTaskSelection(state.task,signal).catch(handleError);
+    if(taskChanged)await showTaskSelection(state.task,signal).catch(error=>{
+      if(error.status===404)toast('这条下载记录已不存在。');else handleError(error);
+    });
   }
   if(state.view==='settings')bindSettings();
   return sequence===renderSequence&&!signal.aborted;
@@ -355,22 +366,121 @@ async function copyLink(value){
   const input=document.createElement('textarea');input.value=value;$('share-dialog').append(input);input.select();
   const copied=document.execCommand('copy');input.remove();toast(copied?'链接已复制':'请选中显示的链接，按 Ctrl+C 复制');
 }
-function showAdd(){const schedule=settings.default_schedule||'quarterly';$('intake-schedule').innerHTML=scheduleOptions(schedule);$('intake-schedule').value=schedule;updateIntake();$('add-dialog').showModal();}
+function showAdd(){dismissIntakeNotice(false);const schedule=settings.default_schedule||'quarterly';$('intake-schedule').innerHTML=scheduleOptions(schedule);$('intake-schedule').value=schedule;updateIntake();$('add-dialog').showModal();}
 function updateIntake(){const post=/\/status\/\d+/.test($('intake-url').value);$('intake-schedule-label').hidden=post;$('intake-hint').textContent=post?'保存这条帖子的原文和全部媒体。':'先检查历史范围；超过 1000 条含媒体帖子时，在下载队列选择全部分批、最近 300 条或跳过。历史补齐和按计划增量更新独立排队，已有文件自动跳过。';}
+function dismissIntakeNotice(restore=true){
+  const previous=intakeNotice;
+  intakeNotice=undefined;$('intake-notice').hidden=true;
+  if(restore&&previous)(previous.opener?.isConnected?previous.opener:$('main-content')).focus({preventScroll:true});
+}
+function showDuplicateIntake(data){
+  if(!data?.duplicate)return false;
+  const {kind,task_id,post_id}=data.outcome??{kind:'pending',task_id:data.task?.id};
+  const archived=kind==='archived',id=archived?post_id:task_id;
+  const messages={
+    archived:'该帖子已归档，未重复添加。',
+    completed:'已有完成记录，但未找到归档帖子。未重复添加。',
+    pending:'该任务已在队列中，未重复添加。',
+  };
+  const button=$('intake-notice-open'),message=$('intake-notice-text');
+  const notice=intakeNotice={opener:intakeNotice?.opener??document.activeElement,busy:false};
+  message.textContent=Object.hasOwn(messages,kind)?messages[kind]:'已有记录，未重复添加。';
+  button.textContent=archived?'查看归档帖子':'定位下载任务';
+  button.hidden=typeof id!=='string'||!(archived?/^\d{1,25}$/:/^[\w-]{1,64}$/).test(id);
+  button.setAttribute('aria-disabled','false');
+  $('intake-notice').hidden=false;
+  (button.hidden?$('intake-notice-dismiss'):button).focus({preventScroll:true});
+  button.onclick=async()=>{
+    if(intakeNotice!==notice||notice.busy||button.hidden)return;
+    const routeAtClick=state;
+    notice.busy=true;button.setAttribute('aria-disabled','true');
+    try{
+      const path=archived?'/posts?'+new URLSearchParams({post:id,limit:1,include_bloggers:false}):'/tasks/'+encodeURIComponent(id);
+      const found=await api(path);
+      if(intakeNotice!==notice||state!==routeAtClick)return;
+      if(archived?!found.items?.some(post=>post.id===id):found.task?.id!==id)throw Object.assign(Error(),{status:404});
+      window.xarchiveQueue?.closeDrawer?.(false);
+      dismissIntakeNotice(false);
+      if(archived){
+        if(await navigate('archive',{post:id})){
+          $('main-content').focus({preventScroll:true});
+          if(!posts.has(id))toast('这篇归档帖子已不存在。');
+        }
+      }else if(state.view==='tasks'&&state.task===id){
+        await showTaskSelection(id,routeController?.signal,found.task);
+      }else await navigate('tasks',{task:id});
+    }catch(error){
+      if(intakeNotice!==notice||state!==routeAtClick)return;
+      const missing=error.status===404;
+      message.textContent=missing?(archived?'这篇归档帖子已不存在。':'这条下载记录已不存在。'):'暂时无法读取记录，请再试一次。';
+      button.hidden=missing;
+      if(missing)$('intake-notice-dismiss').focus({preventScroll:true});
+    }finally{
+      if(intakeNotice===notice){notice.busy=false;button.setAttribute('aria-disabled','false');}
+    }
+  };
+  return true;
+}
+$('intake-notice-dismiss').onclick=()=>dismissIntakeNotice();
 function notifyQueued(data){
   const queue=window.xarchiveQueue;
+  if(showDuplicateIntake(data)){
+    if(data.outcome?.kind!=='archived'&&data.outcome?.kind!=='completed')return queue?.refresh?.(true);
+    return;
+  }
+  if(intakeNotice)dismissIntakeNotice();
   if(queue?.notifyQueued)return queue.notifyQueued(data);
-  toast(data?.duplicate?'已有任务，未重复添加':'已加入下载队列');
+  toast('已加入下载队列');
   overview().catch(()=>{});
 }
-async function showTaskSelection(id,signal){
-  const task=taskItems.find(r=>r.id===id)||(signal?(await api('/tasks/'+encodeURIComponent(id),'GET',undefined,signal)).task:null);
-  if(!task||signal?.aborted||state.view!=='tasks')return;
+function clearTaskDetailSelection(){
+  taskDetailSelection?.controller.abort();
+  taskDetailSelection=linkedTask=undefined;
+}
+function taskDetailCurrent(selection){
+  return !!selection&&selection===taskDetailSelection&&selection.view===state&&selection.sequence===renderSequence&&!selection.controller.signal.aborted;
+}
+$('task-dialog').onclose=()=>{
+  // A queued native close event must not discard a new selection still loading.
+  if(!$('task-dialog').open&&taskDetailSelection?.presented)clearTaskDetailSelection();
+};
+async function showTaskSelection(id,signal,verified){
+  if(signal?.aborted||state.view!=='tasks')return;
+  clearTaskDetailSelection();
+  const selection=taskDetailSelection={id,view:state,sequence:renderSequence,controller:new AbortController()};
+  let task=verified||taskItems.find(r=>r.id===id);
+  if(!task&&signal){
+    try{task=(await api('/tasks/'+encodeURIComponent(id),'GET',undefined,selection.controller.signal)).task;}
+    catch(error){if(taskDetailCurrent(selection)&&!signal.aborted)throw error;return;}
+  }
+  if(task?.id!==id||signal?.aborted||!taskDetailCurrent(selection))return;
   linkedTask=task;
   if(taskItems.includes(task)&&!filteredTasks().some(r=>r.id===id)){taskFilter='all';taskQuery='';renderTaskContent();}
   selectedTask=id;
   $('task-dialog-content').innerHTML=taskDetails(task);
-  if(!$('task-dialog').open)$('task-dialog').showModal();
+  selection.presented=true;
+  if(!$('task-dialog').open){
+    if(state.task===id){
+      const trigger=document.querySelector('[data-task-target] [data-action="task-select"]');
+      trigger?.closest('[data-task-target]')?.scrollIntoView?.({block:'nearest'});
+      (trigger||$('main-content')).focus({preventScroll:true});
+    }
+    $('task-dialog').showModal();
+  }
+}
+async function recheckArchivePost(id,button){
+  if(archiveRechecks.has(id))return;
+  const url=state.post===id&&archivePostRecheckURL(posts.get(id));
+  if(!url)throw Error('找不到这篇归档帖子的原地址，请刷新后再试。');
+  archiveRechecks.add(id);button.setAttribute('aria-disabled','true');
+  try{
+    const data=await api('/tasks','POST',{url,mode:'download',on_duplicate:'recheck'});
+    if(!data?.task?.id)throw Error('无法确认再次检查是否入队，请先查看下载记录。');
+    if(!data.duplicate)toast('已提交再次检查');
+    return notifyQueued(data);
+  }finally{
+    archiveRechecks.delete(id);button.setAttribute('aria-disabled','false');
+  }
 }
 function changePrivateTag(tag,toggle=false){
   if(!tag)return;
@@ -442,6 +552,7 @@ async function action(button){
   if(a==='tag')return changePrivateTag(tag,true);
   if(a==='remove-filter')return removeAppliedFilter(button);
   if(a==='post-actions')return showPostActions(id);
+  if(a==='recheck-post')return recheckArchivePost(id,button);
   if(a==='manage-collections'||a==='post-collections')return openCollections(a==='post-collections'?id:undefined);
   if(a==='detail')return openFeedMedia(id,Number(button.dataset.index)||0,button.dataset.filterKind);
   if(a==='favorite')return togglePostFavorite(id);
@@ -475,7 +586,7 @@ async function action(button){
   if(a==='download-user'||a==='download-task'){
     const url=a==='download-user'?'@'+user:(taskItems.find(r=>r.id===id)||(linkedTask?.id===id?linkedTask:null))?.url;
     if(!url)throw Error('任务已变化，请刷新后重试。');
-    const data=await api('/tasks','POST',{url,mode:a==='download-user'?'update':'download'});
+    const data=await api('/tasks','POST',{url,mode:a==='download-user'?'update':'download',...(a==='download-task'?{on_duplicate:'recheck'}:{})});
     $('task-dialog').close();
     return notifyQueued(data);
   }
@@ -488,7 +599,7 @@ async function action(button){
   if(typeof handleManagementAction==='function')return handleManagementAction(button);
 }
 const focusPreservingActions=new Set(['detail','add','edit-post','edit-blogger','task-select','delete-post','plan-user',
-  'management-delete-blogger','feed-copy-toggle','feed-top','feed-view','post-actions','post-collections','manage-collections','open-queue','open-command','search-bookmarks','share']);
+  'management-delete-blogger','feed-copy-toggle','feed-top','feed-view','post-actions','recheck-post','post-collections','manage-collections','open-queue','open-command','search-bookmarks','share']);
 document.addEventListener('click',async event=>{
   const toggle=event.target.closest('[data-popup-toggle]');
   if(toggle)return togglePopup(toggle);
@@ -529,7 +640,7 @@ document.addEventListener('click',async event=>{
 document.addEventListener('input',event=>{if(event.target.id==='task-search'){taskQuery=event.target.value;taskSelectionReady=false;++renderSequence;routeController?.abort();updateTaskControls();clearTimeout(taskSearchTimer);taskSearchTimer=setTimeout(()=>navigate('tasks'),200);}});
 document.addEventListener('change',async event=>{if(['plan-featured','plan-order'].includes(event.target.id))return navigate('subscriptions',{featured:$('plan-featured').checked?1:0,plan_order:$('plan-order').value});if(!event.target.matches('[data-plan]'))return;const select=event.target,user=select.dataset.plan,b=rows.get(user);if(planMutationBusy.has(user)){select.value=b.schedule;return;}const schedule=select.value,enabled=b.schedule==='once'||!!b.enabled;let saved=false;setPlanBusy(user,select,true);try{await api('/subscriptions/'+user,'PATCH',{schedule,enabled});saved=true;b.schedule=schedule;b.enabled=enabled&&schedule!=='once';toast('计划已保存');await route();}catch(error){if(!saved)select.value=b.schedule;handleError(error);}finally{setPlanBusy(user,select,false);}});
 $('auth-form').onsubmit=async event=>{event.preventDefault();$('auth-submit').disabled=true;$('auth-error').textContent='';try{await api('/auth/'+(setupRequired?'setup':'login'),'POST',{password:$('password').value});await enter();}catch(error){$('auth-error').textContent=error.message;}finally{$('auth-submit').disabled=false;}};
-$('intake-form').onsubmit=async event=>{event.preventDefault();const b=event.submitter;b.disabled=true;try{const post=/\/status\/\d+/.test($('intake-url').value);const data=await api('/tasks','POST',{url:$('intake-url').value,mode:post?'download':'subscribe',schedule:post?'once':$('intake-schedule').value});$('add-dialog').close();notifyQueued(data);}catch(error){handleError(error);}finally{b.disabled=false;}};
+$('intake-form').onsubmit=async event=>{event.preventDefault();const b=event.submitter;b.disabled=true;try{const post=/\/status\/\d+/.test($('intake-url').value);const data=await api('/tasks','POST',{url:$('intake-url').value,mode:post?'download':'subscribe',schedule:post?'once':$('intake-schedule').value,...(post?{on_duplicate:'reuse'}:{})});$('add-dialog').close();notifyQueued(data);}catch(error){handleError(error);}finally{b.disabled=false;}};
 $('intake-url').oninput=updateIntake;
 $('edit-form').onsubmit=async event=>{event.preventDefault();const b=event.submitter;b.disabled=true;try{await editSave();$('edit-dialog').close();toast('已保存');await route();await overview();}catch(error){handleError(error);}finally{b.disabled=false;}};
 $('clear-filters').onclick=()=>navigate(state.view,{user:state.user,tab:state.tab,order:state.order});

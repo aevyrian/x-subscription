@@ -1,13 +1,14 @@
 """Shared task presentation and transactional bulk-operation contracts."""
 
+import json
 import math
 import time
 import uuid
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from threading import Lock, Timer
 
-from .store import ACTIVE, LOCAL_TIME, _public_task_fields, task_selection
+from .store import ACTIVE, LOCAL_TIME, Store, _public_task_fields, in_update_window, task_selection
 
 
 _STATUS = {
@@ -84,6 +85,61 @@ def enrich_task_dto(task: dict, *, now=None) -> dict:
         'can_confirm': status == 'awaiting_confirmation' and item.get('task_kind') == 'history',
     }, wait_reason=_wait_reason(item, time.time() if now is None else now) if status else '',
         progress_summary=' · '.join(summary))
+
+
+def queue_projection(db, pool, claim_snapshot, now):
+    """Describe observed claim gates without forecasting a queue position or start time."""
+    live_lanes, busy_lanes, busy_users, maintenance, held_users = claim_snapshot
+    running = db.execute("SELECT user,post_id FROM tasks WHERE status='running'").fetchall()
+    busy_users = busy_users | {row['user'] for row in running}
+    busy_posts = {row['post_id'] for row in running if row['post_id'] is not None}
+    spacing = db.execute("SELECT value FROM settings WHERE key='scheduled_claim_after'").fetchone()
+    spacing = json.loads(spacing['value']) if spacing else 0
+    shared = Store._cooldown_until(db)
+    window = 0
+    if not in_update_window(now):
+        local = datetime.fromtimestamp(now, LOCAL_TIME)
+        window = (local.replace(hour=8, minute=0, second=0, microsecond=0)
+                  + timedelta(days=local.hour >= 18)).timestamp()
+    accounts = {}
+
+    def present(task):
+        item = enrich_task_dto(task, now=now)
+        if item['status'] not in ('queued', 'retry'):
+            return item
+        lane = item['lane']
+        preferred = item.get('account_id') or None
+        if preferred not in accounts:
+            _, blocked = pool.select_account(preferred, now, db=db)
+            accounts[preferred] = (blocked, pool.effective_cooldown_until(now, db=db, preferred_id=preferred)
+                                   if blocked == 'cooldown' else 0)
+        blocked, pool_until = accounts[preferred]
+        timed = [
+            ('global_cooldown', shared),
+            ('task_cooldown', item.get('cooldown_until') or 0),
+            ('account_cooldown', pool_until),
+            ('work_window', window if lane == 'slow' else 0),
+            ('scheduled_spacing', spacing if item['source'] == 'scheduled' else 0),
+            ('retry_delay' if item['status'] == 'retry' else 'not_due', item['next_run']),
+        ]
+        code, until = max(timed, key=lambda pair: pair[1])
+        if until <= now:
+            until = None
+            if maintenance or item['user'] in held_users:
+                code = 'maintenance'
+            elif item['post_id'] in busy_posts:
+                code = 'same_post'
+            elif item['user'] in busy_users:
+                code = 'same_author'
+            elif blocked:
+                code = 'account_unavailable'
+            elif lane not in live_lanes:
+                code = 'waiting'
+            else:
+                code = 'lane_busy' if lane in busy_lanes else 'unclaimed'
+        return dict(item, wait_state={'code': code, 'until': until})
+
+    return present
 
 
 class BulkSnapshotConflict(ValueError):

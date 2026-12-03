@@ -28,7 +28,7 @@ from .media_maintenance import MaintenanceService, register_maintenance_routes
 from .ai_bridge import AnalysisBridge, AnalysisError
 from .exports import ExportError, ExportManager
 from .redesign_api import register_redesign_routes
-from .task_contracts import BulkSnapshotConflict, TaskBulkCoordinator
+from .task_contracts import BulkSnapshotConflict, TaskBulkCoordinator, queue_projection
 from .video_feed import list_video_feed
 
 STATIC = Path(__file__).resolve().parent / 'static'
@@ -85,6 +85,7 @@ class Intake(Body):
     url: str = Field(min_length=1, max_length=2048)
     mode: str = Field(default='subscribe', pattern='^(download|update|blogger|subscribe|once)$')
     schedule: Schedule = 'quarterly'
+    on_duplicate: Literal['reuse', 'recheck'] | None = None
     # Older installed widgets send these fields; the smart policy controls scope.
     limit: int = Field(default=0, ge=0, le=10000)
     interval_minutes: int | None = None
@@ -417,6 +418,7 @@ def create_app(data_dir=None, run_worker=True, runner=None):
     @app.post('/api/v1/tasks')
     def submit(body: Intake, who=Depends(identity)):
         parsed = target(body.url)
+        outcome = None
         if body.mode in ('subscribe', 'once') and not parsed['post_id']:
             task, duplicate = store.subscribe(body.url, 'once' if body.mode == 'once' else body.schedule)
         elif body.mode == 'blogger':
@@ -425,17 +427,31 @@ def create_app(data_dir=None, run_worker=True, runner=None):
                 store.add_blogger(parsed['user'], db)
             return {'user': parsed['user'], 'archive_path': '/?user=' + parsed['user']}
         else:
-            task, duplicate = store.submit(body.url, source='update' if body.mode == 'update' else who)
-        worker.wake(task_lane(task))
-        return {'task': public_task(task), 'duplicate': duplicate, 'archive_path': archive_path(task)}
+            source = 'update' if body.mode == 'update' else who
+            if who == 'website' and parsed['post_id'] and body.on_duplicate:
+                task, duplicate, outcome = store.submit_website_post(
+                    parsed, source, recheck=body.on_duplicate == 'recheck')
+            else:
+                task, duplicate = store.submit(body.url, source=source)
+        if task is not None and (not outcome or outcome['kind'] == 'pending'):
+            worker.wake(task_lane(task))
+        result = {'task': public_task(task) if task is not None else None, 'duplicate': duplicate,
+                  'archive_path': archive_path(task) if task is not None else '/?post=' + parsed['post_id']}
+        if outcome:
+            result['outcome'] = outcome
+        return result
 
     def archive_path(task):
         return '/?post=' + task['post_id'] if task['post_id'] else '/?user=' + task['user']
 
+    def queue_projector():
+        snapshot = worker.claim_snapshot()
+        return lambda db: queue_projection(db, account_pool, snapshot, time.time())
+
     @app.get('/api/v1/tasks')
     def tasks(limit: int = 100, offset: int = 0, filter: TaskFilter = 'all',
               q: str = Query(default='', max_length=200), _=Depends(admin)):
-        result = store.list_tasks(filter, q, max(1, min(limit, 200)), max(0, offset))
+        result = store.list_tasks(filter, q, max(1, min(limit, 200)), max(0, offset), project=queue_projector())
         result['cooldown_until'] = cooldown_until(legacy=result['cooldown_until'])
         return result
 
@@ -458,16 +474,19 @@ def create_app(data_dir=None, run_worker=True, runner=None):
 
     @app.get('/api/v1/tasks/overview')
     def tasks_overview(limit: int = Query(12, ge=1, le=50), _=Depends(admin)):
-        result = store.task_overview(limit)
+        result = store.task_overview(limit, project=queue_projector())
         result['cooldown_until'] = cooldown_until(legacy=result['cooldown_until'])
         return result
 
     @app.get('/api/v1/tasks/{identifier}')
-    def task_detail(identifier: str, _=Depends(identity)):
-        rows = store.query('SELECT * FROM tasks WHERE id=?', (identifier,))
-        if not rows:
-            raise HTTPException(404, '任务不存在')
-        return {'task': public_task(rows[0]), 'archive_path': archive_path(rows[0])}
+    def task_detail(identifier: str, who=Depends(identity)):
+        project = queue_projector() if who == 'website' else None
+        with store.connect() as db:
+            db.execute('BEGIN')
+            task = db.execute('SELECT * FROM tasks WHERE id=?', (identifier,)).fetchone()
+            if task is None:
+                raise HTTPException(404, '任务不存在')
+            return {'task': project(db)(task) if project else public_task(task), 'archive_path': archive_path(task)}
 
     @app.post('/api/v1/tasks/{identifier}/confirm')
     def confirm_history(identifier: str, body: HistoryConfirm, _=Depends(admin)):

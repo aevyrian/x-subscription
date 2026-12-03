@@ -157,6 +157,10 @@ function feedCopyHTML(content,id,long=false,expanded=false){
   if(!content)return '';
   return `<div class="feed-copy-block"><p id="${id}" class="feed-copy${long?' is-long-copy':''}">${postCopy(content)}</p>${expanded?'':`<button type="button" class="text-button feed-copy-toggle" data-action="feed-copy-toggle" aria-controls="${id}" aria-expanded="false" hidden>显示更多</button>`}</div>`;
 }
+function archivePostRecheckURL(post){
+  const source=typeof post?.url==='string'&&/^https:\/\/(?:x\.com|twitter\.com)\/[A-Za-z0-9_]{1,15}\/status\/([0-9]{1,25})$/.exec(post.url);
+  return source&&source[1]===String(post.id)?post.url:'';
+}
 function postCard(post, expanded = false, eager = false){
   const id = esc(post.id), name = esc(post.display_name || post.user);
   const published=postTimestamp(post.posted_at);
@@ -172,6 +176,7 @@ function postCard(post, expanded = false, eager = false){
     ${postReferences(post)}${postGallery(post, expanded, eager)}
     ${post.note ? `<p class="feed-note"><strong>备注</strong>${esc(post.note)}</p>` : ''}
     ${details}
+    ${expanded&&archivePostRecheckURL(post)?`<button type="button" class="text-button feed-detail-recheck" data-action="recheck-post" data-id="${id}">再次检查此帖</button>`:''}
     ${feedActions(post,post.media.length)}
   </article>`;
 }

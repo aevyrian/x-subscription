@@ -499,6 +499,10 @@ async function profileSavePlan(page,control,schedule,enabled){
 }
 
 function profileNotify(data){
+  if(typeof showDuplicateIntake==='function'&&showDuplicateIntake(data)){
+    window.xarchiveQueue?.refresh?.(true);
+    return;
+  }
   window.xarchiveQueue?.notifyQueued?.(data);
   toast(data.duplicate?'已有任务，未重复添加':'已加入下载队列');
   overview().catch(()=>{});
@@ -568,12 +572,15 @@ async function profileMutateTask(page,operation,id,choice){
   controls.forEach(button=>{button.disabled=true;});
   if(errorNode)errorNode.hidden=true;
   try{
-    const data=operation==='check'?await api('/tasks','POST',{url:task.url,mode:'download'})
+    const data=operation==='check'?await api('/tasks','POST',{url:task.url,mode:'download',on_duplicate:'recheck'})
       :await api(`/tasks/${encodeURIComponent(id)}/${operation}`,'POST',operation==='confirm'?{choice}:undefined);
-    if(operation==='check'||operation==='confirm'&&choice!=='skip')window.xarchiveQueue?.notifyQueued?.(data);
     dialog?.close();page.openTask=null;
     const message={confirm:choice==='skip'?'已跳过历史抓取，订阅计划保留':'已加入下载队列',retry:'已请求重试',cancel:'任务已取消',delete:'下载记录已删除',check:'已提交再检查任务'};
-    toast(message[operation]);
+    if(operation==='check'&&typeof showDuplicateIntake==='function'&&showDuplicateIntake(data))window.xarchiveQueue?.refresh?.(true);
+    else{
+      if(operation==='check'||operation==='confirm'&&choice!=='skip')window.xarchiveQueue?.notifyQueued?.(data);
+      toast(message[operation]);
+    }
     await profileRefreshTasks(page,true);
     overview().catch(()=>{});
   }catch(error){

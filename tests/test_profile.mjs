@@ -164,7 +164,7 @@ test('下载记录复用队列状态模型，允许在成功记录上发起再�
   await app.action('task-detail',{id:task.id});
   assert.match(app.$('profile-task-detail').innerHTML,/再检查一次/);
   await app.action('task-check',{id:task.id});
-  assert.deepEqual(app.calls.find(call=>call.pathname==='/tasks'&&call.method==='POST').body,{url:task.url,mode:'download'});
+  assert.deepEqual(app.calls.find(call=>call.pathname==='/tasks'&&call.method==='POST').body,{url:task.url,mode:'download',on_duplicate:'recheck'});
 });
 
 test('暂停计划的状态、改频后保持暂停、恢复动作分别正确', async()=>{
