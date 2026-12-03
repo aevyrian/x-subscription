@@ -50,7 +50,7 @@
       const value = filters[key];
       if (value !== undefined && value !== null && value !== '' && value !== false) query.set(key, value);
     }
-    let endpoint = '/media/videos', cursor = nextCursor, pending;
+    let endpoint = '/media/videos', cursor = nextCursor, pending, pagesLoaded = 0;
     let fingerprint = '';
     const append = rows => {
       for (const row of unpack(rows)) if (!seen.has(row.media_id)) {
@@ -98,6 +98,7 @@
         if (cursor !== undefined) cursors.add(cursor);
         append(data.items);
         cursor = next;
+        pagesLoaded++;
         return list;
       })().finally(() => { pending = null; });
       return pending;
@@ -111,7 +112,8 @@
       while (index + 1 >= list.length && cursor !== null) await load();
       return index + 1 < list.length ? index + 1 : index;
     }
-    return { get items() { return list.slice(); }, get cursor() { return cursor; }, get hasMore() { return cursor !== null; }, load, prefetch, move };
+    return { get items() { return list.slice(); }, get cursor() { return cursor; }, get pagesLoaded() { return pagesLoaded; },
+      get hasMore() { return cursor !== null; }, load, prefetch, move };
   }
 
   function keyAction(event) {
@@ -281,7 +283,7 @@
     }
 
     function open({ item:raw, items, mediaId: requested, nextCursor, filters, trigger = document.activeElement,
-      time = 0, muted = true, play = true, fullscreen = true, limit,
+      time = 0, muted = true, play = true, fullscreen = true, limit, canRestore,
       scroller = options.scroller ?? trigger?.closest?.('.x-shell > main, .x-main') ?? window } = {}) {
       if (active) close();
       const first = raw && normalizeVideo(raw);
@@ -307,7 +309,7 @@
       overlay.classList.toggle('is-stage-only', side.hidden);
       const startIndex = originId ? queue.items.findIndex(item => item.media_id === originId) : queue.items.length ? 0 : -1;
       const session = {
-        overlay, stage, screen, status, notice, side, queue, abort, trigger, scroller, originId, first, nextCursor,
+        overlay, stage, screen, status, notice, side, queue, abort, trigger, scroller, originId, first, nextCursor, canRestore,
         index:startIndex, player:null, current:null, play, muted, native:false, moving:false, resolving:true,
         left:scroller.scrollX ?? scroller.scrollLeft ?? 0, top:scroller.scrollY ?? scroller.scrollTop ?? 0,
         times:new Map(originId ? [[originId,time]] : []), patches:new Map(), details:new Map()
@@ -623,10 +625,10 @@
         scroller:session.scroller,left:session.left,top:session.top,trigger:session.trigger,findItem,
         fallbackFocus:options.fallbackFocus };
       const restoreOriginal = () => {
-        if (active) return;
+        if (active || session.canRestore?.() === false) return;
         const found = restorePlayback(position);
         options.onRestore?.({...position,found,item:current,items:session.queue.items,
-          cursor:session.queue.cursor,entryCursor:session.nextCursor});
+          cursor:session.queue.cursor,entryCursor:session.nextCursor,pagesLoaded:session.queue.pagesLoaded});
       };
       if (exiting) exiting.then(restoreOriginal);
       else restoreOriginal();

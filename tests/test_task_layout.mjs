@@ -40,7 +40,7 @@ function harness(saved, denied=false) {
   const sandbox = {console,URLSearchParams,Map,Set,Date,Number,String,Object,Math,AbortController,
     document:{hidden:false,createElement:()=>element(),body:{append(){}},getElementById:node,addEventListener(type,listener){listeners.set(type,listener);},querySelector(selector){return selector==='.task-bulk-actions'?node(selector):null;},querySelectorAll(selector){return selector==='[data-action="task-layout"]'?layouts:selector==='[data-action="task-filter"]'?filters:selector==='[data-action="task-bulk"]'?bulkButtons:[];}},
     localStorage:{getItem(key){if(denied)throw Error('unavailable');return values.get(key);},setItem(key,value){if(denied)throw Error('unavailable');values.set(key,value);}},
-    location:{search:'?view=tasks'},history:{pushState(state,title,url){sandbox.location.search=url.includes('?')?url.slice(url.indexOf('?')):'';}},window:{scrollY:0,innerHeight:1000,addEventListener(){},scrollTo(){}},
+    location:{search:'?view=tasks'},history:{replaceState(state){this.state=state;},pushState(state,title,url){this.state=state;sandbox.location.search=url.includes('?')?url.slice(url.indexOf('?')):'';}},window:{scrollY:0,innerHeight:1000,addEventListener(){},scrollTo(){}},
     ResizeObserver:class{observe(){}},requestAnimationFrame(){},matchMedia:()=>({matches:false}),
     setInterval(fn){intervals.push(fn);},setTimeout(fn,delay){timers.set(++serial,{fn,delay});return serial;},clearTimeout(id){timers.delete(id);},confirm:()=>true,
     fetch:()=>new Promise(()=>{})};

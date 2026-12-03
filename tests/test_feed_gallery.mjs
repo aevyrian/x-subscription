@@ -11,7 +11,7 @@ for (const [attribute, files] of [
 ]) {
   const matched = [...index.matchAll(new RegExp(attribute + '="/static/([^"?]+)\\?v=\\d{8}(?:v|-x)\\d+"([^>]*)>', 'g'))];
   assert.deepEqual(matched.map(match => match[1]), files);
-  assert.ok(matched.every(match => match[0].includes('?v=20261204-x13"')));
+  assert.ok(matched.every(match => match[0].includes('?v=20261204-x15"')));
   if (attribute === 'src') assert.ok(matched.every(match => /\bdefer\b/.test(match[2])));
 }
 assert.equal((index.match(/<header id="view-header" class="masthead">/g) || []).length, 1);
@@ -51,6 +51,8 @@ const node = id => {
   return nodes.get(id);
 };
 const location = {search: '?view=favorites&kind=text&has_note=true&date_from=2026-01-02&date_to=2026-10-31&user=abc'};
+const historyEntries=[{state:null,search:location.search}];
+let historyIndex=0;
 let sentinel;
 const ctx = vm.createContext({
   URL, URLSearchParams, AbortController, location,
@@ -61,8 +63,20 @@ const ctx = vm.createContext({
   window: {scrollY: 0, innerHeight: 800, scrollTo(...args) {scrolls.push(args);}, addEventListener(type,fn){windowEvents.set(type,fn);},dispatchEvent(event){broadcasts.push(event);}},
   history: {
     state: null,
-    pushState(state, _, url) { this.state=state;historyWrites.push('push'); location.search = url.replace(/^\//, ''); },
-    replaceState(state, _, url) { this.state=state;historyWrites.push('replace'); location.search = url.replace(/^\//, ''); },
+    pushState(state, _, url) {
+      historyEntries[historyIndex].search=location.search;
+      this.state=state;historyWrites.push('push');location.search=url.replace(/^\//, '');
+      historyEntries.splice(++historyIndex,Infinity,{state,search:location.search});
+    },
+    replaceState(state, _, url) {
+      this.state=state;historyWrites.push('replace');
+      if(url!==undefined)location.search=url.replace(/^\//, '');
+      historyEntries[historyIndex]={state,search:location.search};
+    },
+    go(delta) {
+      const entry=historyEntries[historyIndex+=delta];
+      this.state=entry.state;location.search=entry.search;return windowEvents.get('popstate')();
+    },
   },
   document: {documentElement: node('html'), body: node('body'), getElementById: node,
     querySelector: selector => selector.includes('.filter-shade') ? node('filter-shade') : selector==='.x-assist-inner'?node('assist-inner'):null,
@@ -558,8 +572,7 @@ assert.equal(node('feed-toolbar').parentElement,node('profile-tab-bar'));
 assert.equal(node('applied-filters').parentElement,node('profile-feed-controls'));
 const context=run('getReturnContext()');
 assert.equal(context.label,'返回搜索结果');
-assert.equal(context.url,'/?q=holiday');
-assert.equal(context.scrollY,360);
+assert.equal(context.context.top,360);
 run("togglePopup($('filter-trigger'))");
 const applyingProfileFilters=node('advanced-filter-form').onsubmit({preventDefault() {}});
 assert.equal(ctx.document.activeElement,ctx.document.body,'moving the toolbar blurs the filter trigger');
@@ -569,7 +582,7 @@ assert.equal(ctx.document.activeElement,node('filter-trigger'),'applying profile
 await run("navigate('archive',{user:'abc',tab:'downloads',task:'tsk'})");
 assert.equal(node('archive-filters').hidden,true);
 assert.equal(node('feed-toolbar').hidden,true);
-assert.equal(run('getReturnContext().url'),'/?q=holiday');
+assert.equal(run('getReturnContext().label'),'返回搜索结果');
 await run('navigateBackFromProfile()');
 assert.equal(location.search,'?q=holiday');
 assert.deepEqual(scrolls.at(-1),[0,360]);

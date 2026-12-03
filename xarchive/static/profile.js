@@ -316,7 +316,7 @@ async function profileReadBlogger(page){
   return (Array.isArray(data)?data:data.items||[]).find(item=>item.user===page.user)||null;
 }
 
-async function renderBloggerProfile(sequence=renderSequence,signal){
+async function renderBloggerProfile(sequence=renderSequence,signal,restore){
   const current=getProfileRoute();
   if(!current)return '';
   if(!/^[a-z0-9_]{1,15}$/.test(current.user))return empty('X 博主账号无效','请检查链接中的账号名称。');
@@ -326,7 +326,7 @@ async function renderBloggerProfile(sequence=renderSequence,signal){
     capture(profileReadBlogger(page),blogger=>{page.blogger=blogger;},message=>{page.bloggerError=message||'博主资料暂时无法读取。';}),
     capture(api(profileTaskQuery(page.user,10),'GET',undefined,signal),data=>{page.taskStatus=data;},()=>{page.statusError=true;}),
     downloads?capture(api(profileTaskQuery(page.user,PROFILE_TASK_LIMIT,page.offset),'GET',undefined,signal),data=>{page.taskList=data;},message=>{page.listError=message||'请重试。';})
-      :capture(renderArchive(sequence,signal),html=>{page.feed=html;},message=>{page.feedError=message||'请重试。';}),
+      :capture(renderArchive(sequence,signal,restore),html=>{page.feed=html;},message=>{page.feedError=message||'请重试。';}),
   ]);
   if(!profileIsCurrent(page))return '';
   if(!downloads&&page.blogger)rows.set(page.user,page.blogger);

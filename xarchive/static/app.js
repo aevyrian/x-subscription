@@ -50,6 +50,7 @@ const shortLabels={archive:'归档',videos:'视频',images:'图片墙',long_quot
 const cadence={three_days:'每三天一次',weekly:'每七天一次',monthly:'每月一次',quarterly:'每季度一次',yearly:'每年一次',once:'仅下载这一次'};
 const statuses={queued:'排队中',running:'正在下载',retry:'等待重试',awaiting_confirmation:'待确认',succeeded:'已完成',failed:'失败',cancelled:'已取消'};
 let state={},settings={},posts=new Map(),rows=new Map(),editSave,setupRequired=false,toastTimer,renderSequence=0,total=0,routeController;
+let authEpoch=0,authScreenActive=false;
 let taskItems=[],taskFilter='all',taskQuery='',selectedTask='',taskLoadError='',taskCounts={all:0,active:0,confirmation:0,attention:0,done:0},taskMutationBusy=false,taskSelectionReady=true,taskSearchTimer,taskCooldownUntil=0;
 let linkedTask,taskDetailSelection,intakeNotice;
 const archiveRechecks=new Set();
@@ -61,25 +62,30 @@ const scheduleOptions=(value='quarterly')=>(value==='daily'?'<option value="dail
 function toast(message){$('toast').textContent=message;$('toast').hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('toast').hidden=true,4500);}
 function handleError(error){if(error.name!=='AbortError')toast(error.message||'暂时无法连接服务');}
 async function api(path,method='GET',body,signal,query){
+  const epoch=authEpoch;
   const suffix=query?.toString();
   if(suffix)path+=(path.includes('?')?'&':'?')+suffix;
   const response=await fetch('/api/v1'+path,{method,credentials:'same-origin',signal,headers:body===undefined?{}:{'Content-Type':'application/json'},body:body===undefined?undefined:JSON.stringify(body)});
   const data=await response.json().catch(error=>{if(response.ok)throw error;return null;});
+  if(epoch!==authEpoch||signal?.aborted)throw Object.assign(Error('请求已过期'),{name:'AbortError'});
   if(!response.ok){if(response.status===401&&!path.startsWith('/auth'))showAuth(false);throw Object.assign(Error(data?.error||'请求未成功'),{status:response.status});}
   return data;
 }
 function empty(title,text,add=false){return `<div class="empty"><h2>${esc(title)}</h2><p>${esc(text)}</p>${add?'<button class="primary" data-action="add">添加内容</button>':''}</div>`;}
 function showAuth(setup){
+  authScreenActive=true;
   window.xarchiveQueue?.destroy();
   dismissIntakeNotice(false);
   clearTaskDetailSelection();
   routeController?.abort();
+  clearReturnEntries();
+  posts.clear();rows.clear();postOrder=[];
   dismissPopup();
   closeCommand();
   document.querySelectorAll('dialog[open]').forEach(dialog=>dialog.close());
   resetArchiveSurface();
   resetExports();
-  overviewData={};commandPopular=null;commandReading=undefined;filterTagCache.clear();profileReturnStack.length=0;
+  overviewData={};commandPopular=null;commandReading=undefined;filterTagCache.clear();
   setupRequired=setup;
   document.title='拾存 · 私人归档';
   $('startup').hidden=true;
@@ -91,7 +97,9 @@ function showAuth(setup){
   $('password').autocomplete=setup?'new-password':'current-password';
 }
 async function enter(){
+  clearReturnEntries();
   settings=await api('/settings');
+  authScreenActive=false;
   $('startup').hidden=true;
   $('auth-screen').hidden=true;
   $('shell').hidden=false;
@@ -160,54 +168,166 @@ function readRoute(){
     order:Object.hasOwn(feedOrders,p.get('order'))?p.get('order'):'random',plan_order:['featured','next','name'].includes(p.get('plan_order'))?p.get('plan_order'):'featured',
     offset:Number.isSafeInteger(offset)&&offset>=0?offset:0,...profile};
 }
-const profileReturnStack=[];
-function archiveScroller(){const main=$('main-content');return typeof main?.scrollTo==='function'?main:window;}
-function archiveScrollTop(){const node=archiveScroller();return node.scrollTop??node.scrollY??0;}
-function getReturnContext(){
-  const context=profileReturnStack[history.state?.profileReturn];
-  if(!context)return null;
-  const {label,url,scrollY}=context;
-  return {label,url,scrollY};
+// History holds only an opaque key. URLs remain the source of filter values.
+const returnEntries=new Map(),returnNonce=Math.random().toString(36).slice(2);
+let returnSerial=0,returnEntry,returnReady,pendingReturn,inAppReturn;
+function newReturnEntry(index=0,parent=null){
+  const id=returnNonce+'-'+(++returnSerial),entry={id,index,parent};
+  returnEntries.set(id,entry);
+  if(returnEntries.size>64)returnEntries.delete(returnEntries.keys().next().value);
+  return entry;
+}
+function ensureReturnEntry(){
+  returnEntry=returnEntries.get(history.state?.xaEntry);
+  if(!returnEntry){
+    returnEntry=newReturnEntry();
+    history.replaceState({xaEntry:returnEntry.id},'');
+  }
+  return returnEntry;
+}
+function clearReturnEntries(){
+  ++authEpoch;
+  returnEntries.clear();
+  returnEntry=returnReady=pendingReturn=inAppReturn=undefined;
+  if(typeof closeMedia==='function')closeMedia();
+}
+function archiveScroller(){
+  const main=$('main-content');
+  return typeof main?.scrollTo==='function'&&(typeof getComputedStyle!=='function'||
+    /^(auto|scroll|overlay)$/.test(getComputedStyle(main).overflowY))?main:window;
+}
+function scrollTopOf(scroller){return scroller.scrollTop??scroller.scrollY??0;}
+function archiveScrollTop(){return scrollTopOf(archiveScroller());}
+function archiveScrollMax(scroller){
+  const node=scroller===window?document.scrollingElement:scroller;
+  const height=node?.scrollHeight,viewport=node?.clientHeight;
+  return Number.isFinite(height)&&Number.isFinite(viewport)?Math.max(0,height-viewport):Infinity;
+}
+function scrollArchive(top){
+  const scroller=archiveScroller(),guard=feedPage?.returnScrollGuard;
+  guard?.sample();
+  scroller.scrollTo(0,Math.min(archiveScrollMax(scroller),Math.max(0,top)));
+  guard?.rebase();
+}
+function watchReturnScroll(page,signal){
+  const scroller=archiveScroller(),source=scroller===window?document:scroller;
+  const position=max=>Math.min(max,Math.max(0,scrollTopOf(scroller)));
+  let top=position(archiveScrollMax(scroller)),focused=document.activeElement,moved=false,closed=false;
+  const current=()=>!closed&&!signal.aborted&&page===feedPage&&page.sequence===renderSequence&&archiveScroller()===scroller;
+  function focusReveal(target,delta){
+    if(!target||target===focused||target===$('main-content')||target===document.body||
+      (scroller!==window&&!scroller.contains?.(target)))return false;
+    const box=target.getBoundingClientRect?.(),view=returnViewport();
+    // An inactive document may reveal a newly focused row without dispatching focusin.
+    return box&&box.bottom>view.top&&box.top<view.bottom&&
+      (delta>0?box.bottom+delta>view.bottom:box.top+delta<view.top);
+  }
+  function sample(){
+    if(!moved&&current()){
+      const max=archiveScrollMax(scroller),now=position(max),delta=now-Math.min(top,max),target=document.activeElement;
+      if(delta&&!focusReveal(target,delta))moved=true;
+      top=now;focused=target;
+    }
+    return moved;
+  }
+  function rebase(){if(current()){top=position(archiveScrollMax(scroller));focused=document.activeElement;}}
+  // The first page is already mounted and the startup reset is done. Observe movement,
+  // including scrollbar drags, without treating a queued event or focus reveal as input.
+  function onScroll(event){if(event.target===source)sample();}
+  function onFocus(){
+    if(!moved&&current()){
+      const max=archiveScrollMax(scroller);
+      if(position(max)!==Math.min(top,max))rebase();
+    }
+  }
+  function close(){
+    if(closed)return;
+    closed=true;
+    source.removeEventListener?.('scroll',onScroll);
+    source.removeEventListener?.('focusin',onFocus,true);
+    signal.removeEventListener('abort',close);
+    delete page.returnScrollGuard;
+  }
+  source.addEventListener('scroll',onScroll,{passive:true});
+  source.addEventListener('focusin',onFocus,true);
+  signal.addEventListener('abort',close,{once:true});
+  return page.returnScrollGuard={sample,rebase,close};
+}
+function returnViewport(){
+  const scroller=archiveScroller(),rect=scroller===window?null:scroller.getBoundingClientRect?.();
+  let top=Math.max(0,rect?.top??0),bottom=Math.min(window.innerHeight,rect?.bottom??window.innerHeight);
+  for(const id of ['view-header','profile-tab-bar']){
+    const box=$(id)?.getBoundingClientRect?.();
+    if(box&&box.top<=top+1&&box.bottom>top)top=box.bottom;
+  }
+  const bar=$('mobile-nav')?.getBoundingClientRect?.();
+  if(bar?.bottom>=bottom-1&&bar.top>top)bottom=Math.min(bottom,bar.top);
+  return {top,bottom};
 }
 function returnLabel(){
+  if(state.post)return '返回帖子详情';
   if(state.q)return '返回搜索结果';
   if(state.user&&!state.post)return '返回博主';
   return '返回'+(shortLabels[state.view]||'归档');
 }
-async function navigateBackFromProfile(){
-  const context=profileReturnStack[history.state?.profileReturn];
-  if(!context)return navigate('bloggers');
-  history.pushState(context.historyState,'',context.url);
-  if(context.loaded){feedSeed=context.seed;feedSnapshot=context.snapshot;}
-  const loading=route(undefined,Boolean(context.loaded)).catch(handleError);
-  const sequence=renderSequence;
-  await loading;
-  while(sequence===renderSequence&&feedPage?.infinite&&(feedPage.video?feedPage.items.length:postOrder.length)<context.loaded&&feedHasMore(feedPage)){
-    const offset=feedPage.video?feedPage.cursor:feedPage.nextOffset;
-    await loadMorePosts();
-    if(!feedPage||(feedPage.video?feedPage.cursor:feedPage.nextOffset)===offset)break;
+const returnRouteKey=s=>JSON.stringify([archiveKey(s),s.offset,s.task]);
+function captureReturnEntry(){
+  if(!returnEntry||returnReady!==returnEntry)return;
+  const list=$('feed-items')||$('profile-task-list'),page=feedPage;
+  const {top,bottom}=returnViewport();
+  let selector=page?.video?'[data-media-row]':state.tab==='downloads'?'[data-profile-task-row]':'[data-post-id]';
+  let anchor=list&&captureFeedAnchor(list,top,bottom,selector);
+  if(!anchor&&state.q){
+    selector='[data-author-row]';
+    anchor=captureFeedAnchor($('content'),top,bottom,selector);
   }
-  if(sequence===renderSequence)archiveScroller().scrollTo(0,context.scrollY);
+  returnEntry.label=returnLabel();
+  returnEntry.context={key:returnRouteKey(state),top:archiveScrollTop(),anchor:anchor&&{selector,id:anchor.id,offset:anchor.top-top},
+    depth:page?.depth,infinite:page?.infinite,seed:page?.seed,snapshot:page?.snapshot};
+}
+function getReturnContext(){
+  return returnEntries.get(returnEntry?.parent)||null;
+}
+function returnInApp(fallback){
+  const parent=getReturnContext();
+  if(parent&&parent.index<returnEntry.index){
+    if(inAppReturn===returnEntry)return;
+    inAppReturn=returnEntry;
+    return history.go(parent.index-returnEntry.index);
+  }
+  return navigate(fallback);
+}
+function navigateBackFromProfile(){return returnInApp('bloggers');}
+function restoreReturnPosition(context){
+  scrollArchive(context.top);
+  if(!context.anchor||!context.top)return;
+  const {selector,id,offset}=context.anchor;
+  const list=selector==='[data-author-row]'?$('content'):$('feed-items')||$('profile-task-list');
+  const row=Array.from(list?.querySelectorAll(selector)||[]).find(node=>feedAnchorId(node,selector)===id);
+  if(!row)return;
+  // Measure again after scrolling so a tab bar that just became sticky is included.
+  for(let i=0;i<2;i++){
+    const box=row.getBoundingClientRect(),target=returnViewport().top+Math.max(offset,1-(box.bottom-box.top));
+    const delta=box.top-target;
+    if(Math.abs(delta)<1)break;
+    scrollArchive(archiveScrollTop()+delta);
+  }
 }
 function navigate(view,values={},directoryRows){
   dismissPopup();
   const params=new URLSearchParams();
   if(view!=='archive')params.set('view',view);
   for(const [key,value] of Object.entries(values))if(value)params.set(key,String(value));
-  let entry=null;
-  if(params.has('user')&&!params.has('post')){
-    if(state.user?.toLowerCase()===params.get('user').replace(/^@/,'').toLowerCase()&&!state.post)entry=history.state;
-    else{
-      const profileReturn=profileReturnStack.push({label:returnLabel(),url:'/'+(location.search||'')+(location.hash||''),
-        scrollY:archiveScrollTop(),historyState:history.state,loaded:feedPage?.infinite?(feedPage.video?feedPage.items.length:postOrder.length):0,
-        seed:feedSeed,snapshot:feedSnapshot})-1;
-      entry={profileReturn};
-    }
-  }
-  history.pushState(entry,'','/'+(params.size?'?'+params:''));
-  const loading=route(directoryRows).catch(error=>{handleError(error);return false;});
-  archiveScroller().scrollTo(0,0);
-  return loading;
+  const prior=ensureReturnEntry();
+  captureReturnEntry();
+  prior.label??=returnLabel();
+  const author=archiveView(view)&&!params.has('post')?params.get('user')?.replace(/^@/,'').toLowerCase():null;
+  const sameAuthor=author&&state.user===author&&!state.post;
+  const samePost=params.has('post')&&state.post===params.get('post')&&state.view===view;
+  const parent=sameAuthor||samePost?prior.parent:author||params.has('post')?prior.id:null;
+  returnEntry=newReturnEntry(prior.index+1,parent);
+  history.pushState({xaEntry:returnEntry.id},'','/'+(params.size?'?'+params:''));
+  return route(directoryRows).catch(error=>{handleError(error);return false;});
 }
 function filters(s=state){const {q,kind,user,post,tag,tags,tags_mode,collection_id,order,has_note,date_from,date_to,orientation,min_duration,max_duration,min_size}=s;return {q,kind,user,post,tag,tags,tags_mode,collection_id,order,has_note,date_from,date_to,orientation,min_duration,max_duration,min_size};}
 function feedRouteValues(){return {...filters(),tab:state.tab,include_replies:state.include_replies?1:''};}
@@ -245,7 +365,11 @@ function exportContext(){
   if(filters.favorite)filters.favorite=filters.favorite==='true';
   return {scope,user,collection_id,post_ids,filters};
 }
-async function route(directoryRows,keepSnapshot=false){
+async function route(directoryRows,restoringEntry){
+  ensureReturnEntry();
+  returnReady=inAppReturn=undefined;
+  if(typeof closeMedia==='function')closeMedia();
+  if($('post-actions-dialog').open)$('post-actions-dialog').close();
   dismissPopup();
   const archiveTabs=$('archive-filters'),toolbar=$('feed-toolbar'),applied=$('applied-filters'),taskControls=$('task-controls');
   // Rescue the shared controls before replacing a profile, which owns their DOM only while active.
@@ -257,7 +381,11 @@ async function route(directoryRows,keepSnapshot=false){
   const profile=typeof renderBloggerProfile==='function'&&
     Boolean(typeof getProfileRoute==='function'?getProfileRoute():next.user&&!next.post);
   const archive=archiveView(next.view)&&!profile,feed=archive||profile&&next.tab!=='downloads';
-  if(!keepSnapshot&&feed&&archiveKey(next)!==archiveKey(state))feedSnapshot=0;
+  const saved=restoringEntry===returnEntry?returnEntry.context:undefined;
+  const restore=saved?.key===returnRouteKey(next)?saved:undefined;
+  if(!restore)delete returnEntry.context;
+  feedSnapshot=restore?.snapshot??0;
+  if(restore?.seed)feedSeed=restore.seed;
   resetArchiveSurface();
   resetExports();
   clearTaskDetailSelection();
@@ -269,6 +397,7 @@ async function route(directoryRows,keepSnapshot=false){
     taskFilter='all';taskQuery=next.task;next.offset=0;
   }
   state=next;const sequence=++renderSequence;
+  pendingReturn=restore?sequence:undefined;
   const showTabs=archive&&archiveViews.includes(state.view)&&!state.post&&(!state.q||state.view!=='archive');
   const isHome=showTabs&&state.view==='archive';
   const title=profile?'@'+state.user:archive&&state.post?'帖子详情':state.q&&archive&&state.view==='archive'?'搜索结果':labels[state.view];
@@ -310,7 +439,7 @@ async function route(directoryRows,keepSnapshot=false){
   const showContext=!profile&&archive&&Boolean(state.q||state.post);
   $('route-context').hidden=!showContext;
   $('route-context').innerHTML=showContext
-    ?`<span>${icon(state.post?'collection':'search')} ${state.post?'帖子详情':'搜索结果'}</span><button type="button" class="text-button" data-nav="${state.view}">返回${shortLabels[state.view]}</button>`:'';
+    ?`<span>${icon(state.post?'collection':'search')} ${state.post?'帖子详情':'搜索结果'}</span><button type="button" class="text-button" ${state.post?'data-action="return-post"':'data-nav="'+state.view+'"'}>${esc(state.post&&getReturnContext()?.label||'返回'+shortLabels[state.view])}</button>`:'';
   $('feed-order').value=state.order;$('shuffle-feed').hidden=state.order!=='random';
   document.querySelectorAll('[data-kind]').forEach(b=>{
     const current=b.dataset.kind===state.kind;
@@ -318,6 +447,7 @@ async function route(directoryRows,keepSnapshot=false){
     b.setAttribute('aria-pressed',String(current));
   });
   if(feed)syncArchiveControls();
+  scrollArchive(0);
   if(state.view==='exports'&&!profile){
     $('content').innerHTML='';
     $('view-exports').hidden=false;
@@ -329,14 +459,14 @@ async function route(directoryRows,keepSnapshot=false){
   }
   let html;
   try{
-    if(profile)html=await renderBloggerProfile(sequence,signal);
-    else if(archive)html=await renderArchive(sequence,signal);
+    if(profile)html=await renderBloggerProfile(sequence,signal,restore);
+    else if(archive)html=await renderArchive(sequence,signal,restore);
     else if(state.view==='tasks')html=await renderTasks(sequence,signal);
     else if(state.view==='bloggers')html=await renderBloggers(sequence,signal,directoryRows);
     else if(state.view==='subscriptions')html=await renderSubscriptions(sequence,signal,directoryRows);
     else html=await renderSettings(sequence,signal);
   }
-  catch(error){if(sequence!==renderSequence||signal.aborted||error.name==='AbortError')return false;$('content').innerHTML=empty('暂时无法读取'+title,error.message||'请从设置菜单刷新重试。');throw error;}
+  catch(error){if(sequence!==renderSequence||signal.aborted||error.name==='AbortError')return false;pendingReturn=undefined;$('content').innerHTML=empty('暂时无法读取'+title,error.message||'请从设置菜单刷新重试。');throw error;}
   if(sequence!==renderSequence||signal.aborted)return false;
   $('content').innerHTML=html;
   if(profile){
@@ -346,18 +476,43 @@ async function route(directoryRows,keepSnapshot=false){
     }
     rememberBlogger(state.user,rows.get(state.user)?.display_name);
     if(typeof afterRenderProfile==='function')await Promise.resolve(afterRenderProfile(sequence,signal)).catch(handleError);
-    return sequence===renderSequence&&!signal.aborted;
-  }
-  if(archive)finishArchive(sequence,signal);
-  if(state.view==='bloggers'||state.view==='subscriptions')pagination(total,30);
-  if(state.view==='tasks'){
+    if(sequence!==renderSequence||signal.aborted)return false;
+  }else if(archive)finishArchive(sequence,signal);
+  if(!profile&&(state.view==='bloggers'||state.view==='subscriptions'))pagination(total,30);
+  if(!profile&&state.view==='tasks'){
     pagination(total,50);
     if(taskChanged)await showTaskSelection(state.task,signal).catch(error=>{
       if(error.status===404)toast('这条下载记录已不存在。');else handleError(error);
     });
   }
-  if(state.view==='settings')bindSettings();
-  return sequence===renderSequence&&!signal.aborted;
+  if(!profile&&state.view==='settings')bindSettings();
+  if(sequence!==renderSequence||signal.aborted)return false;
+  if(restore){
+    const page=feedPage;
+    const canReplay=()=>page?.infinite&&page.depth<restore.depth&&feedHasMore(page);
+    const guard=canReplay()?watchReturnScroll(page,signal):undefined;
+    let userMoved;
+    try{
+      while(canReplay()){
+        if(!await loadMorePosts(sequence))break;
+        if(sequence!==renderSequence||signal.aborted||feedPage!==page)return false;
+      }
+      if(sequence!==renderSequence||signal.aborted)return false;
+      userMoved=guard?.sample();
+    }finally{
+      guard?.close();
+    }
+    if(!userMoved)restoreReturnPosition(restore);
+    if(page){
+      page.replaying=false;
+      page.restoredAt=archiveScrollTop();
+    }
+    pendingReturn=undefined;
+    updateFeedFooter();
+    updateFeedTop();
+  }
+  returnReady=returnEntry;
+  return true;
 }
 function pagination(count,size){$('pagination').hidden=count<=size&&!state.offset;$('previous').disabled=!state.offset;$('next').disabled=state.offset+size>=count;$('page-number').textContent=`第 ${Math.floor(state.offset/size)+1} 页`;}
 function showEdit(title,fields,save){closeMedia();$('edit-title').textContent=title;$('edit-fields').innerHTML=fields;editSave=save;$('edit-dialog').showModal();}
@@ -513,6 +668,7 @@ function removeAppliedFilter(button){
   return navigate(state.view,values);
 }
 async function action(button){
+  if(button.dataset.action==='return-post'&&state.post)return returnInApp(state.view);
   const{action:a,id,user,tag}=button.dataset;
   if(a?.startsWith('profile-')&&typeof handleProfileAction==='function'&&await handleProfileAction(button))return;
   if(a==='task-filter'){if(!['all','active','confirmation','attention','done'].includes(button.dataset.filter))return;taskFilter=button.dataset.filter;return navigate('tasks');}
@@ -601,6 +757,9 @@ async function action(button){
 const focusPreservingActions=new Set(['detail','add','edit-post','edit-blogger','task-select','delete-post','plan-user',
   'management-delete-blogger','feed-copy-toggle','feed-top','feed-view','post-actions','recheck-post','post-collections','manage-collections','open-queue','open-command','search-bookmarks','share']);
 document.addEventListener('click',async event=>{
+  if(event.target.closest('a.skip-link')&&event.button===0&&!event.ctrlKey&&!event.metaKey&&!event.shiftKey&&!event.altKey){
+    event.preventDefault();$('main-content').focus({preventScroll:true});return;
+  }
   const toggle=event.target.closest('[data-popup-toggle]');
   if(toggle)return togglePopup(toggle);
   const dismiss=event.target.closest('[data-popup-dismiss]');
@@ -639,7 +798,7 @@ document.addEventListener('click',async event=>{
 });
 document.addEventListener('input',event=>{if(event.target.id==='task-search'){taskQuery=event.target.value;taskSelectionReady=false;++renderSequence;routeController?.abort();updateTaskControls();clearTimeout(taskSearchTimer);taskSearchTimer=setTimeout(()=>navigate('tasks'),200);}});
 document.addEventListener('change',async event=>{if(['plan-featured','plan-order'].includes(event.target.id))return navigate('subscriptions',{featured:$('plan-featured').checked?1:0,plan_order:$('plan-order').value});if(!event.target.matches('[data-plan]'))return;const select=event.target,user=select.dataset.plan,b=rows.get(user);if(planMutationBusy.has(user)){select.value=b.schedule;return;}const schedule=select.value,enabled=b.schedule==='once'||!!b.enabled;let saved=false;setPlanBusy(user,select,true);try{await api('/subscriptions/'+user,'PATCH',{schedule,enabled});saved=true;b.schedule=schedule;b.enabled=enabled&&schedule!=='once';toast('计划已保存');await route();}catch(error){if(!saved)select.value=b.schedule;handleError(error);}finally{setPlanBusy(user,select,false);}});
-$('auth-form').onsubmit=async event=>{event.preventDefault();$('auth-submit').disabled=true;$('auth-error').textContent='';try{await api('/auth/'+(setupRequired?'setup':'login'),'POST',{password:$('password').value});await enter();}catch(error){$('auth-error').textContent=error.message;}finally{$('auth-submit').disabled=false;}};
+$('auth-form').onsubmit=async event=>{event.preventDefault();$('auth-submit').disabled=true;$('auth-error').textContent='';try{await api('/auth/'+(setupRequired?'setup':'login'),'POST',{password:$('password').value});authEvents?.postMessage('changed');await enter();}catch(error){$('auth-error').textContent=error.message;}finally{$('auth-submit').disabled=false;}};
 $('intake-form').onsubmit=async event=>{event.preventDefault();const b=event.submitter;b.disabled=true;try{const post=/\/status\/\d+/.test($('intake-url').value);const data=await api('/tasks','POST',{url:$('intake-url').value,mode:post?'download':'subscribe',schedule:post?'once':$('intake-schedule').value,...(post?{on_duplicate:'reuse'}:{})});$('add-dialog').close();notifyQueued(data);}catch(error){handleError(error);}finally{b.disabled=false;}};
 $('intake-url').oninput=updateIntake;
 $('edit-form').onsubmit=async event=>{event.preventDefault();const b=event.submitter;b.disabled=true;try{await editSave();$('edit-dialog').close();toast('已保存');await route();await overview();}catch(error){handleError(error);}finally{b.disabled=false;}};
@@ -663,7 +822,7 @@ function refreshCurrent(){
   return loading;
 }
 $('refresh').onclick=refreshCurrent;
-async function logout(){try{await api('/auth/logout','POST');showAuth(false);}catch(error){handleError(error);}}
+async function logout(){try{await api('/auth/logout','POST');showAuth(false);authEvents?.postMessage('changed');}catch(error){handleError(error);}}
 $('logout').onclick=logout;
 function turnPage(direction){
   const feed=archiveView(state.view)||Boolean(state.user&&!state.post);
@@ -676,7 +835,19 @@ function turnPage(direction){
 }
 $('previous').onclick=()=>turnPage(-1);
 $('next').onclick=()=>turnPage(1);
-window.addEventListener('popstate',()=>route().catch(handleError));
+if('scrollRestoration' in history)history.scrollRestoration='manual';
+window.addEventListener('popstate',()=>{
+  if(authScreenActive)return;
+  captureReturnEntry();
+  return route(undefined,returnEntries.get(history.state?.xaEntry)).catch(handleError);
+});
+const authEvents=typeof BroadcastChannel==='function'?new BroadcastChannel('xarchive-auth'):null;
+function reloadAuth(){
+  showAuth(false);
+  return api('/auth').then(auth=>auth.logged_in?enter():showAuth(auth.setup_required)).catch(handleError);
+}
+if(authEvents)authEvents.onmessage=event=>{if(event.data==='changed')reloadAuth();};
+window.addEventListener('pageshow',event=>{if(event.persisted)reloadAuth();});
 window.addEventListener('scroll',updateFeedTop,{passive:true});
 $('main-content').addEventListener?.('scroll',updateFeedTop,{passive:true});
 window.addEventListener('resize',updateFeedTop);
