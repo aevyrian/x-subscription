@@ -1,3 +1,4 @@
+from datetime import datetime, timedelta, timezone
 import io
 import json
 import tempfile
@@ -118,19 +119,20 @@ class RedesignApiIntegrationTest(unittest.TestCase):
         self.assertEqual(author['coverage']['legacy_archived']['post_count'], 1)
 
     def test_backfill_completion_records_only_profile_cursor_not_incremental_watermark(self):
-        self.archive()
-        self.store.execute("UPDATE bloggers SET high_water_id='5' WHERE user='alice'")
-        first = self.api('POST', '/bloggers/alice/backfill', {'channel': 'posts'}).json()
-        duplicate = self.api('POST', '/bloggers/alice/backfill', {'channel': 'posts'}).json()
-        self.assertTrue(duplicate['duplicate'])
-        task = self.store.claim(lane='slow')
-        self.assertEqual(task['id'], first['task']['id'])
-        self.assertIsNone(task['since_id'])
-        self.store.execute("INSERT INTO crawl_posts(task_id,tweet_id,payload,has_media,completed) VALUES (?,?,?,?,1)",
-                           (task['id'], '12', '{}', 1))
-        self.store.execute("UPDATE posts SET posted_at='unknown timestamp' WHERE id='12'")
-        self.store.execute('UPDATE tasks SET probe_complete=1 WHERE id=?', (task['id'],))
-        self.store.finish(task)
+        with patch("xarchive.store.time.time", return_value=datetime(2026, 12, 3, 12, tzinfo=timezone(timedelta(hours=8))).timestamp()):
+            self.archive()
+            self.store.execute("UPDATE bloggers SET high_water_id='5' WHERE user='alice'")
+            first = self.api('POST', '/bloggers/alice/backfill', {'channel': 'posts'}).json()
+            duplicate = self.api('POST', '/bloggers/alice/backfill', {'channel': 'posts'}).json()
+            self.assertTrue(duplicate['duplicate'])
+            task = self.store.claim(lane='slow')
+            self.assertEqual(task['id'], first['task']['id'])
+            self.assertIsNone(task['since_id'])
+            self.store.execute("INSERT INTO crawl_posts(task_id,tweet_id,payload,has_media,completed) VALUES (?,?,?,?,1)",
+                               (task['id'], '12', '{}', 1))
+            self.store.execute("UPDATE posts SET posted_at='unknown timestamp' WHERE id='12'")
+            self.store.execute('UPDATE tasks SET probe_complete=1 WHERE id=?', (task['id'],))
+            self.store.finish(task)
         coverage = self.api('GET', '/bloggers/alice/coverage').json()['coverage']
         self.assertEqual(coverage['verified_segments'][0]['post_count'], 1)
         self.assertIsNone(coverage['verified_segments'][0]['earliest_at'])
