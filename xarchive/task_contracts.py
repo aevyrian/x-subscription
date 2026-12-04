@@ -8,7 +8,8 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from threading import Lock, Timer
 
-from .store import ACTIVE, LOCAL_TIME, Store, _public_task_fields, in_update_window, task_selection
+from .store import (ACTIVE, LOCAL_TIME, RETRY_BLOCKED_SELECT, Store, _public_task_fields,
+                    in_update_window, task_selection)
 
 
 _STATUS = {
@@ -20,14 +21,6 @@ _ACTIONS = {
     'retry': ('failed', 'cancelled', 'retry'),
     'delete': ('succeeded', 'failed', 'cancelled'),
 }
-_RETRY_BLOCKERS = """
-    CASE WHEN t.status IN ('failed','cancelled','retry') THEN EXISTS (
-        SELECT 1 FROM tasks other WHERE other.id!=t.id
-        AND other.status IN ('queued','running','retry','awaiting_confirmation')
-        AND ((other.url=t.url AND (other.task_kind=t.task_kind OR 'legacy' IN (other.task_kind,t.task_kind)))
-          OR (other.post_id=t.post_id AND 'maintenance_repair' IN (other.source,t.source)))
-    ) ELSE 0 END AS retry_blocked
-"""
 
 
 def _retry_allowed(task):
@@ -67,6 +60,7 @@ def _wait_reason(task, now):
 def enrich_task_dto(task: dict, *, now=None) -> dict:
     """Add view-neutral fields without changing the existing public task fields."""
     item = _public_task_fields(task)
+    retry_blocked = item.pop('retry_blocked', False)
     status = item.get('status', '')
     summary = [
         f"已扫描 {item.get('scanned_posts') or 0} 条帖子",
@@ -80,7 +74,7 @@ def enrich_task_dto(task: dict, *, now=None) -> dict:
         summary.append(f"任务上限 {item['limit_count']} 条")
     return dict(item, status_label=_STATUS.get(status, '未知状态'), actions={
         'can_cancel': status in _ACTIONS['cancel'],
-        'can_retry': bool(status) and _retry_allowed(item),
+        'can_retry': bool(status) and _retry_allowed(item) and not retry_blocked,
         'can_delete': status in _ACTIONS['delete'],
         'can_confirm': status == 'awaiting_confirmation' and item.get('task_kind') == 'history',
     }, wait_reason=_wait_reason(item, time.time() if now is None else now) if status else '',
@@ -198,7 +192,7 @@ def _eligible_rows(rows, action):
 def _load(db, action, where, args):
     columns = 't.*'
     if action == 'retry':
-        columns += ',' + _RETRY_BLOCKERS
+        columns += ',' + RETRY_BLOCKED_SELECT
     rows = [dict(row) for row in db.execute(
         f'SELECT {columns} FROM tasks t{where} ORDER BY t.created DESC,t.id DESC', args)]
     return rows, _eligible_rows(rows, action)

@@ -683,3 +683,28 @@ test('CSS 将浮层贴在左栏底部，手机队列与底栏使用同一个断�
   assert.match(css, /@media\s*\(width\s*<\s*768px\)\s*\{\s*\.xa-queue-root\s*\{[^}]*--x-bottom-height[^}]*position:\s*fixed/);
   assert.match(css, /\.xa-queue-root:has\(> \.xa-queue-drawer:not\(\[hidden\]\)\)\s*\{\s*display:\s*grid/);
 });
+
+
+test('队列用概览的重试许可渲染真实按钮，解除阻塞后可重试', async () => {
+  const evidence = process.env.XA3_RETRY_FIXTURE &&
+    JSON.parse(readFileSync(process.env.XA3_RETRY_FIXTURE, 'utf8'));
+  const id = evidence?.identifier ?? 'fixture-retry';
+  for (const [phase, allowed] of [['blocked', false], ['available', true]]) {
+    const data = evidence?.[phase].overview ??
+      overview([task(id, 'failed', { actions: { can_retry: allowed, can_cancel: true, can_delete: true } })]);
+    const f = fixture({ tasks: () => data });
+    f.window.location.search = '?view=tasks';
+    await f.start();
+    await f.queue.openDrawer();
+    const row = find(f.byClass('list'), node => node.dataset.taskId === id);
+    assert.ok(row, 'The task must be rendered');
+    const retry = f.button('重试', row);
+    assert.equal(Boolean(retry), allowed, phase + ' Retry button');
+    if (allowed) {
+      await retry.click();
+      assert.deepEqual(f.calls.filter(call => call.method === 'POST').map(call => call.path), ['/tasks/' + id + '/retry']);
+    } else {
+      assert.ok(f.button('取消任务', row) || f.button('取消', row), 'Other allowed actions remain available');
+    }
+  }
+});

@@ -19,7 +19,29 @@ SCHEDULES = ('once', 'daily', 'three_days', 'weekly', 'monthly', 'quarterly', 'y
 LOCAL_TIME = timezone(timedelta(hours=8))
 TASK_FILTERS = {'all': (), 'active': ACTIVE, 'attention': ('failed', 'retry', 'awaiting_confirmation'),
                 'done': ('succeeded',), 'confirmation': ('awaiting_confirmation',)}
-TASK_LIST_SELECT = 'SELECT t.*,(SELECT COUNT(*) FROM posts p WHERE p.user=t.user) archive_posts FROM tasks t'
+_RETRY_BLOCKER_EXISTS = """
+    (
+        EXISTS (
+            SELECT 1 FROM tasks other WHERE other.url=t.url
+            AND other.id!=t.id
+            AND other.status IN ('queued','running','retry','awaiting_confirmation')
+            AND (other.task_kind=t.task_kind OR 'legacy' IN (other.task_kind,t.task_kind))
+        )
+        OR EXISTS (
+            SELECT 1 FROM tasks other WHERE other.post_id=t.post_id
+            AND other.id!=t.id
+            AND other.status IN ('queued','running','retry','awaiting_confirmation')
+            AND 'maintenance_repair' IN (other.source,t.source)
+        )
+    )
+"""
+# Used by task reads and retry previews. The write path rechecks within its own transaction.
+RETRY_BLOCKED_SELECT = f"""
+    CASE WHEN t.status IN ('failed','cancelled','retry')
+        THEN {_RETRY_BLOCKER_EXISTS} ELSE 0 END AS retry_blocked
+"""
+TASK_LIST_SELECT = (f'SELECT t.*,{RETRY_BLOCKED_SELECT},'
+                    '(SELECT COUNT(*) FROM posts p WHERE p.user=t.user) archive_posts FROM tasks t')
 RANDOM_KEY = 'MAX(1, random() & 9223372036854775807)'
 SEARCH_COLUMNS = ('content', 'display_name', 'user', 'tags', 'note')
 FTS_TRIGGERS = ('posts_fts_insert', 'posts_fts_update', 'posts_fts_delete')
@@ -703,10 +725,7 @@ class Store:
     def _retry_task(self, db, row):
         if row['task_kind'] == 'history' and row['history_choice'] == 'skip':
             return 0
-        if db.execute("""SELECT 1 FROM tasks WHERE id!=? AND status IN ('queued','running','retry','awaiting_confirmation')
-                       AND ((url=? AND (task_kind=? OR task_kind='legacy' OR ?='legacy'))
-                         OR (post_id=? AND (source='maintenance_repair' OR ?='maintenance_repair')))""",
-                      (row['id'], row['url'], row['task_kind'], row['task_kind'], row['post_id'], row['source'])).fetchone():
+        if db.execute(f'SELECT 1 FROM tasks t WHERE t.id=? AND {_RETRY_BLOCKER_EXISTS}', (row['id'],)).fetchone():
             return 0
         db.execute("""UPDATE task_repair_targets SET outcome=NULL,first_generation=?
                       WHERE task_id=? AND outcome!='replaced'""", (row['generation'] + 1, row['id']))

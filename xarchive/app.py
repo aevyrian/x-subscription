@@ -18,7 +18,7 @@ from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request, 
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator, model_validator
 
-from .store import Store, public_task, target, task_lane
+from .store import RETRY_BLOCKED_SELECT, Store, public_task, target, task_lane
 from .worker import Worker
 from .sharing import register_sharing, share_origin, public_request_allowed
 from .accounts import AccountPool, register_account_routes
@@ -511,7 +511,8 @@ def create_app(data_dir=None, run_worker=True, runner=None):
         project = queue_projector() if who == 'website' else None
         with store.connect() as db:
             db.execute('BEGIN')
-            task = db.execute('SELECT * FROM tasks WHERE id=?', (identifier,)).fetchone()
+            task = db.execute(f'SELECT t.*,{RETRY_BLOCKED_SELECT} FROM tasks t WHERE t.id=?',
+                              (identifier,)).fetchone()
             if task is None:
                 raise HTTPException(404, '任务不存在')
             return {'task': project(db)(task) if project else public_task(task), 'archive_path': archive_path(task)}

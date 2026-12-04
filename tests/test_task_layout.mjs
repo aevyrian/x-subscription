@@ -712,3 +712,39 @@ await directory.run("navigate('bloggers')");
 assert.equal(directory.calls.at(-1).path,'/bloggers','Changing a directory filter must fetch the correct list');
 
 console.log('Task cards, history confirmation, count bounds, global author search, X diagnostics, queue cooldown, bulk actions and race-safe navigation passed.');
+
+
+test('下载列表与深链接详情根据各自 DTO 控制可见的重试按钮', async t => {
+  const evidence = process.env.XA3_RETRY_FIXTURE &&
+    JSON.parse(fs.readFileSync(process.env.XA3_RETRY_FIXTURE, 'utf8'));
+  const id = evidence?.identifier ?? 'fixture-retry';
+  const visibleRetry = html => [...html.matchAll(/<button\b[^>]*>/g)].some(([tag]) =>
+    tag.includes('data-action="retry"') && tag.includes('data-id="' + id + '"') && !/\shidden(?=[\s>])/.test(tag));
+  for (const [phase, allowed] of [['blocked', false], ['available', true]]) {
+    const record = {...fixture[1], id, actions:{can_retry:allowed,can_cancel:true,can_delete:true,can_confirm:false}};
+    const data = evidence?.[phase] ?? {
+      list:{items:[record],total:1,counts:{all:1,attention:1}}, detail:{task:record},
+    };
+    await t.test(phase + ' list', async () => {
+      const page = harness();
+      page.context.retryList = data.list;
+      await page.run("api=async path=>{if(path.startsWith('/tasks?'))return retryList;throw Error(path)};route()");
+      const html = page.node('content').innerHTML;
+      assert.ok(html.includes('data-task-id="' + id + '"'));
+      assert.equal(visibleRetry(html), allowed);
+    });
+    await t.test(phase + ' detail', async () => {
+      const page = harness();
+      page.context.retryDetail = data.detail;
+      page.context.retryId = id;
+      await page.run(`location.search='?view=tasks&task='+retryId;
+        api=async path=>{calls.push({path});if(path.startsWith('/tasks?'))return {items:[],total:0};
+          if(path==='/tasks/'+retryId)return retryDetail;throw Error(path)};route()`);
+      assert.ok(page.calls.some(call => call.path === '/tasks/' + id));
+      assert.equal(page.node('task-dialog').open, true);
+      const html = page.node('task-dialog-content').innerHTML;
+      assert.match(html, /data-action="delete"/);
+      assert.equal(visibleRetry(html), allowed);
+    });
+  }
+});
