@@ -582,7 +582,10 @@ class Store:
     def _spread_overdue(self, db, now):
         midnight = datetime.fromtimestamp(now, LOCAL_TIME).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
         rows = [('subscription', row['user']) for row in db.execute("SELECT user FROM subscriptions WHERE enabled=1 AND schedule!='once' AND next_run<?", (midnight,))]
-        rows += [('task', row['id']) for row in db.execute("SELECT id FROM tasks WHERE source='scheduled' AND status IN ('queued','retry') AND next_run<?", (midnight,))]
+        # A started task that yielded stays queued for the next legal claim.
+        rows += [('task', row['id']) for row in db.execute("""SELECT id FROM tasks
+            WHERE source='scheduled' AND (status='retry' OR (status='queued' AND started IS NULL))
+              AND next_run<?""", (midnight,))]
         for (kind, identifier), due in spread_updates(rows, now, 3):
             if kind == 'subscription':
                 db.execute('UPDATE subscriptions SET next_run=? WHERE user=?', (due, identifier))
