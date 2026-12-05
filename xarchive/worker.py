@@ -74,6 +74,16 @@ class Worker:
     def healthy(self):
         return all(self.lane_health().values())
 
+    def claim_snapshot(self):
+        from .store import task_lane
+
+        with self.running_lock:
+            running = [task for task, _ in self.running.values()]
+            live = set() if self.stop_event.is_set() else {
+                lane for lane, thread in self.threads.items() if thread.is_alive()}
+            return (live, {task_lane(task) for task in running}, {task['user'] for task in running},
+                    bool(self.global_holds), set(self.held_users))
+
     def interrupted(self, identifier, generation=None, lane=None):
         if lane:
             self.last_tick[lane] = time.monotonic()

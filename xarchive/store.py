@@ -19,7 +19,29 @@ SCHEDULES = ('once', 'daily', 'three_days', 'weekly', 'monthly', 'quarterly', 'y
 LOCAL_TIME = timezone(timedelta(hours=8))
 TASK_FILTERS = {'all': (), 'active': ACTIVE, 'attention': ('failed', 'retry', 'awaiting_confirmation'),
                 'done': ('succeeded',), 'confirmation': ('awaiting_confirmation',)}
-TASK_LIST_SELECT = 'SELECT t.*,(SELECT COUNT(*) FROM posts p WHERE p.user=t.user) archive_posts FROM tasks t'
+_RETRY_BLOCKER_EXISTS = """
+    (
+        EXISTS (
+            SELECT 1 FROM tasks other WHERE other.url=t.url
+            AND other.id!=t.id
+            AND other.status IN ('queued','running','retry','awaiting_confirmation')
+            AND (other.task_kind=t.task_kind OR 'legacy' IN (other.task_kind,t.task_kind))
+        )
+        OR EXISTS (
+            SELECT 1 FROM tasks other WHERE other.post_id=t.post_id
+            AND other.id!=t.id
+            AND other.status IN ('queued','running','retry','awaiting_confirmation')
+            AND 'maintenance_repair' IN (other.source,t.source)
+        )
+    )
+"""
+# Used by task reads and retry previews. The write path rechecks within its own transaction.
+RETRY_BLOCKED_SELECT = f"""
+    CASE WHEN t.status IN ('failed','cancelled','retry')
+        THEN {_RETRY_BLOCKER_EXISTS} ELSE 0 END AS retry_blocked
+"""
+TASK_LIST_SELECT = (f'SELECT t.*,{RETRY_BLOCKED_SELECT},'
+                    '(SELECT COUNT(*) FROM posts p WHERE p.user=t.user) archive_posts FROM tasks t')
 RANDOM_KEY = 'MAX(1, random() & 9223372036854775807)'
 SEARCH_COLUMNS = ('content', 'display_name', 'user', 'tags', 'note')
 FTS_TRIGGERS = ('posts_fts_insert', 'posts_fts_update', 'posts_fts_delete')
@@ -439,14 +461,7 @@ class Store:
                 (parsed['post_id'], source == 'maintenance_repair')).fetchone()
             existing = same_post or existing
         if existing:
-            if existing['status'] in ('queued', 'retry') and source != existing['source'] and (
-                    source == 'maintenance_repair' or source != 'scheduled' and existing['source'] == 'scheduled'):
-                due = existing['next_run'] if source == 'maintenance_repair' else time.time()
-                db.execute('UPDATE tasks SET source=?,next_run=? WHERE id=?', (source, due, existing['id']))
-                existing = db.execute('SELECT * FROM tasks WHERE id=?', (existing['id'],)).fetchone()
-            if repair_targets:
-                self._attach_repair(db, existing, repair_targets)
-            return dict(existing), True
+            return self._reuse_task(db, existing, source, repair_targets), True
         identifier, now = uuid.uuid4().hex, time.time()
         since_id = None
         if kind == 'history' and not blogger['high_water_id']:
@@ -465,6 +480,37 @@ class Store:
         if repair_targets:
             self._attach_repair(db, task, repair_targets)
         return dict(task), False
+
+    def _reuse_task(self, db, existing, source, repair_targets=()):
+        if existing['status'] in ('queued', 'retry') and source != existing['source'] and (
+                source == 'maintenance_repair' or source != 'scheduled' and existing['source'] == 'scheduled'):
+            due = existing['next_run'] if source == 'maintenance_repair' else time.time()
+            db.execute('UPDATE tasks SET source=?,next_run=? WHERE id=?', (source, due, existing['id']))
+            existing = db.execute('SELECT * FROM tasks WHERE id=?', (existing['id'],)).fetchone()
+        if repair_targets:
+            self._attach_repair(db, existing, repair_targets)
+        return dict(existing)
+
+    def submit_website_post(self, parsed, source, *, recheck=False):
+        """Deduplicate by the post's stored identity, not a possibly changed handle."""
+        with self.connect() as db:
+            db.execute('BEGIN IMMEDIATE')
+            post_id = parsed['post_id']
+            existing = db.execute("""SELECT * FROM tasks WHERE post_id=?
+                AND status IN ('running','queued','retry','awaiting_confirmation','succeeded')
+                ORDER BY CASE status WHEN 'running' THEN 0 WHEN 'succeeded' THEN 2 ELSE 1 END,
+                         created DESC,id DESC LIMIT 1""", (post_id,)).fetchone()
+            if existing and existing['status'] != 'succeeded':
+                task = self._reuse_task(db, existing, source)
+                return task, True, {'kind': 'pending', 'task_id': task['id']}
+            if not recheck:
+                archived = db.execute('SELECT id FROM posts WHERE id=?', (post_id,)).fetchone()
+                if archived:
+                    return existing, True, {'kind': 'archived', 'post_id': archived['id']}
+                if existing:
+                    return existing, True, {'kind': 'completed', 'task_id': existing['id']}
+            task, duplicate = self.submit(parsed['url'], source=source, db=db)
+            return task, duplicate, None
 
     @staticmethod
     def _attach_repair(db, task, targets):
@@ -526,7 +572,8 @@ class Store:
             return 0
         with self.connect() as db:
             db.execute('BEGIN IMMEDIATE')
-            if self._cooldown_until(db) > now or pool is not None and pool.effective_cooldown_until(now, db=db) > now:
+            if self._cooldown_until(db) > now or (pool is not None
+                    and pool.effective_cooldown_until(now, db=db, keep_dispatch_gate=True) > now):
                 return 0
             self._spread_overdue(db, now)
             dispatch = db.execute("SELECT value FROM settings WHERE key IN ('scheduled_dispatch_after','scheduled_claim_after')").fetchall()
@@ -557,7 +604,10 @@ class Store:
     def _spread_overdue(self, db, now):
         midnight = datetime.fromtimestamp(now, LOCAL_TIME).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
         rows = [('subscription', row['user']) for row in db.execute("SELECT user FROM subscriptions WHERE enabled=1 AND schedule!='once' AND next_run<?", (midnight,))]
-        rows += [('task', row['id']) for row in db.execute("SELECT id FROM tasks WHERE source='scheduled' AND status IN ('queued','retry') AND next_run<?", (midnight,))]
+        # A started task that yielded stays queued for the next legal claim.
+        rows += [('task', row['id']) for row in db.execute("""SELECT id FROM tasks
+            WHERE source='scheduled' AND (status='retry' OR (status='queued' AND started IS NULL))
+              AND next_run<?""", (midnight,))]
         for (kind, identifier), due in spread_updates(rows, now, 3):
             if kind == 'subscription':
                 db.execute('UPDATE subscriptions SET next_run=? WHERE user=?', (due, identifier))
@@ -675,10 +725,7 @@ class Store:
     def _retry_task(self, db, row):
         if row['task_kind'] == 'history' and row['history_choice'] == 'skip':
             return 0
-        if db.execute("""SELECT 1 FROM tasks WHERE id!=? AND status IN ('queued','running','retry','awaiting_confirmation')
-                       AND ((url=? AND (task_kind=? OR task_kind='legacy' OR ?='legacy'))
-                         OR (post_id=? AND (source='maintenance_repair' OR ?='maintenance_repair')))""",
-                      (row['id'], row['url'], row['task_kind'], row['task_kind'], row['post_id'], row['source'])).fetchone():
+        if db.execute(f'SELECT 1 FROM tasks t WHERE t.id=? AND {_RETRY_BLOCKER_EXISTS}', (row['id'],)).fetchone():
             return 0
         db.execute("""UPDATE task_repair_targets SET outcome=NULL,first_generation=?
                       WHERE task_id=? AND outcome!='replaced'""", (row['generation'] + 1, row['id']))
@@ -708,18 +755,19 @@ class Store:
         return {name: sum(grouped.get(status, 0) for status in statuses) if statuses else sum(grouped.values())
                 for name, statuses in TASK_FILTERS.items()}
 
-    def list_tasks(self, task_filter='all', q='', limit=100, offset=0):
+    def list_tasks(self, task_filter='all', q='', limit=100, offset=0, *, project=None):
         query_where, query_args = task_selection('all', q)
         where, args = task_selection(task_filter, q)
         with self.connect() as db:
             db.execute('BEGIN')
             counts = self._task_counts(db, query_where, query_args)
-            items = [public_task(row) for row in db.execute(TASK_LIST_SELECT + where + ' ORDER BY created DESC,id DESC LIMIT ? OFFSET ?',
+            present = project(db) if project else public_task
+            items = [present(row) for row in db.execute(TASK_LIST_SELECT + where + ' ORDER BY created DESC,id DESC LIMIT ? OFFSET ?',
                                                      [*args, max(1, min(limit, 200)), max(0, offset)])]
             return {'items': items, 'total': counts[task_filter], 'counts': counts,
                     'cooldown_until': self._cooldown_until(db)}
 
-    def task_overview(self, limit=12):
+    def task_overview(self, limit=12, *, project=None):
         tiers = (
             (('running',), 'started DESC,created DESC'),
             (('awaiting_confirmation',), 'created DESC'),
@@ -731,6 +779,7 @@ class Store:
         with self.connect() as db:
             db.execute('BEGIN')
             counts = self._task_counts(db)
+            present = project(db) if project else public_task
             items = []
             # Status tiers are disjoint and task IDs are unique within this snapshot.
             for statuses, order in tiers:
@@ -738,7 +787,7 @@ class Store:
                 if remaining <= 0:
                     break
                 slots = ','.join('?' for _ in statuses)
-                items.extend(public_task(row) for row in db.execute(
+                items.extend(present(row) for row in db.execute(
                     f'{TASK_LIST_SELECT} WHERE status IN ({slots}) ORDER BY {order},id DESC LIMIT ?',
                     (*statuses, remaining)))
             return {'counts': counts, 'cooldown_until': self._cooldown_until(db), 'items': items}

@@ -137,12 +137,12 @@ def _public(row):
             'source': 'legacy' if relative.startswith(LEGACY) else 'downloads'}
 
 
-def _volume(root):
+def _volume(root, scan=None):
     if root is not None:
         try:
             info = root.lstat()
             if not reparse(info) and stat.S_ISDIR(info.st_mode):
-                with os.scandir(root) as entries:
+                with (scan() if scan else os.scandir(root)) as entries:
                     if next(entries, None) is not None:
                         return root, info.st_dev, info.st_ino
         except OSError:
@@ -546,7 +546,7 @@ def _parent_fd(root, relative):
         os.close(fd)
 
 
-def _windows_handle(name, access):
+def _windows_handle(name, access, *, share=0x1 | 0x4, flags=0x00200000):
     import ctypes
     from ctypes import wintypes
 
@@ -560,7 +560,7 @@ def _windows_handle(name, access):
     name = os.path.abspath(name)
     if not name.startswith('\\\\?\\'):
         name = '\\\\?\\UNC\\' + name[2:] if name.startswith('\\\\') else '\\\\?\\' + name
-    handle = create(name, access, 0x1 | 0x4, None, 3, 0x00200000, None)
+    handle = create(name, access, share, None, 3, flags, None)
     if handle == ctypes.c_void_p(-1).value:
         raise ctypes.WinError(ctypes.get_last_error())
     return kernel, handle

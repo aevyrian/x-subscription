@@ -1,32 +1,31 @@
 :root {
   color-scheme: light dark;
-  font: 16px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
-  --canvas: #f6f5f2;
-  --surface: #fefdfa;
-  --ink: #222127;
-  --muted: #63616c;
-  --line: #e6e2dd;
-  --media: #eeece8;
-  --accent: #5145a5;
-  --tint: #eeebfa;
-  --bar: rgb(254 253 250 / 86%);
-  --shadow: 0 18px 50px rgb(36 29 25 / 7%), 0 2px 6px rgb(36 29 25 / 4%);
+  font: 14px/20px -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  font-variant-numeric: tabular-nums;
+  --canvas: #f5f5f7;
+  --surface: #fff;
+  --ink: #1d1d1f;
+  --muted: #58585f;
+  --line: #d8d8de;
+  --media: #ededf0;
+  --accent: #005fcc;
+  --tint: #e1edfc;
+  --bar: rgb(255 255 255 / 94%);
   --share-gutter: clamp(.75rem, 3.4vw, 1.5rem);
   color: var(--ink);
   background: var(--canvas);
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --canvas: #15151a;
-    --surface: #201f26;
-    --ink: #f4f1f5;
-    --muted: #bcb7c5;
-    --line: #383642;
-    --media: #19181f;
-    --accent: #cfc4ff;
-    --tint: #343046;
-    --bar: rgb(32 31 38 / 88%);
-    --shadow: 0 18px 45px rgb(0 0 0 / 26%);
+    --canvas: #161617;
+    --surface: #202022;
+    --ink: #f5f5f7;
+    --muted: #bcbcc4;
+    --line: #404047;
+    --media: #2b2b2f;
+    --accent: #68aaff;
+    --tint: #263d55;
+    --bar: rgb(32 32 34 / 94%);
   }
 }
 * { box-sizing: border-box; }
@@ -42,11 +41,12 @@ body { margin: 0; min-width: 0; }
 .share-masthead {
   padding-top: env(safe-area-inset-top);
   border-bottom: 1px solid var(--line);
-  background: var(--bar);
-  backdrop-filter: saturate(125%) blur(16px);
+  background: var(--surface);
 }
 .share-brand { display: flex; min-height: clamp(3.55rem, 8vw, 4.2rem); align-items: center; gap: .65rem; }
-.share-mark { display: block; flex: 0 0 auto; }
+.share-mark { display: block; flex: 0 0 auto; color: var(--ink); }
+.share-mark rect:first-child,.share-mark rect:last-child { fill: var(--ink); }
+.share-mark rect:not(:first-child) { stroke: var(--surface); }
 .share-brand strong { font-size: 1.14rem; font-weight: 730; letter-spacing: -.035em; }
 .share-section-name {
   margin-left: .2rem;
@@ -60,9 +60,8 @@ body { margin: 0; min-width: 0; }
 #shared-post {
   padding: clamp(.85rem, 3.5vw, 2.25rem);
   border: 1px solid var(--line);
-  border-radius: clamp(1rem, 3vw, 1.5rem);
+  border-radius: 16px;
   background: var(--surface);
-  box-shadow: var(--shadow);
 }
 .shared-author { display: flex; align-items: center; gap: .85rem; }
 .shared-avatar {
@@ -195,11 +194,11 @@ body { margin: 0; min-width: 0; }
   font-size: .74rem;
 }
 .shared-position { white-space: nowrap; }
-.share-main .shared-download { min-height: 2.5rem; border-radius: .3rem; font-size: .75rem; font-weight: 620; }
+.share-main .shared-download { min-height: 44px; border-radius: 8px; font-size: .75rem; font-weight: 620; }
 @media (hover: hover) {
   .shared-source:hover { background: var(--tint); }
   .shared-download:hover { text-decoration: underline; }
-  .shared-image:hover .shared-enlarge, .shared-expand:hover { background: #231f36; }
+  .shared-image:hover .shared-enlarge, .shared-expand:hover { background: #202022; }
 }
 @media (max-width: 580px) {
   .shared-author { gap: .55rem; }
@@ -212,4 +211,11 @@ body { margin: 0; min-width: 0; }
 @media (max-width: 380px) {
   .shared-position, .share-main .shared-download { font-size: .68rem; }
   .shared-download svg { display: none; }
+}
+
+@supports (backdrop-filter: blur(12px)) {
+  .share-masthead { background: var(--bar); backdrop-filter: blur(12px); }
+}
+@media (prefers-reduced-transparency: reduce), (forced-colors: active) {
+  .share-masthead { background: var(--surface); backdrop-filter: none; }
 }

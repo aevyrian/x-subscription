@@ -144,6 +144,12 @@
 .xa-queue-list { list-style: none; margin: 0; padding: 0; }
 .xa-queue-row { padding: 8px 0; border-bottom: 1px solid var(--line); }
 .xa-queue-row:last-child { border-bottom: 0; }
+.task-card[data-task-target] { outline: 2px solid var(--accent); outline-offset: -2px; }
+.intake-notice { z-index: 31; }
+.intake-notice p { margin: 0 0 8px; }
+.intake-notice-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.intake-notice-actions button { min-block-size: 40px; background: var(--canvas); color: var(--ink); }
+.intake-notice-actions #intake-notice-dismiss { background: transparent; color: var(--canvas); border-color: currentColor; }
 .xa-queue-row-main { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 8px; }
 .xa-queue-author {
   justify-self: start;
@@ -177,7 +183,7 @@
 .xa-queue-row-main button, .xa-queue-drawer button { min-block-size: 40px; }
 .xa-queue-rail [hidden], .xa-queue-drawer [hidden] { display: none !important; }
 
-@media (width < 768px) {
+@media (width <= 768px) {
   .xa-queue-root {
     --xa-queue-bottom: calc(var(--x-bottom-height) + env(safe-area-inset-bottom) + 8px);
     position: fixed;

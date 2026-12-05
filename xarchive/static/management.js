@@ -17,31 +17,40 @@ function taskCountSummary(r){return r.post_id||r.media_posts==null?'':`${r.total
 function taskResult(r){
   const view=window.xarchiveQueue?.taskView?.(r,Date.now(),taskCooldownUntil?taskCooldownUntil*1000:undefined);
   if(view)return view.result;
-  if(r.wait_reason)return r.wait_reason;
+  if(r.wait_reason&&['queued','retry','awaiting_confirmation'].includes(r.status))return r.wait_reason;
   if(r.status==='failed'&&r.error)return r.error;
   if(r.status==='awaiting_confirmation')return '历史含媒体帖子超过 1000 条，请选择下载范围；其他任务可继续。';
   const taskNext=Math.max(r.next_run||0,r.cooldown_until||0),next=Math.max(taskNext,taskCooldownUntil);
   if(['queued','retry'].includes(r.status)&&taskCooldownUntil>Date.now()/1000)return 'X 账号限流，整个队列等待至 '+date(next)+'；任务已保留。';
   if(['queued','retry'].includes(r.status)&&r.cooldown_scope==='task'&&taskNext>Date.now()/1000)return '仅此任务等待至 '+date(taskNext)+(r.cooldown_reason?'：'+r.cooldown_reason:'')+'；其他任务可继续。';
-  return r.status==='running'?(r.scanned_posts?`已读取 ${r.scanned_posts} 条帖子，已处理 ${r.progress} 条帖子。`:'正在连接 X，读取帖子…'):r.status==='succeeded'?(r.new_posts||r.new_media?`本次新增 ${r.new_posts} 篇帖子、${r.new_media} 份媒体。`:'检查完成，没有新增内容。'):r.status==='queued'?(next>Date.now()/1000?'已入队，计划于 '+date(next)+' 开始。':'等待前面的任务完成。'):r.status==='retry'?'将于 '+date(next)+' 再试一次。':r.status==='cancelled'?(r.history_choice==='skip'?'已跳过历史抓取，订阅和增量更新保持不变。':'任务已取消，已保存的内容会保留。'):'本次下载未完成，可以重试。';
+  return r.status==='running'?(r.scanned_posts?`已读取 ${r.scanned_posts} 条帖子，已处理 ${r.progress} 条帖子。`:'正在连接 X，读取帖子…'):r.status==='succeeded'?(r.new_posts||r.new_media?`本次新增 ${r.new_posts} 篇帖子、${r.new_media} 份媒体。`:'检查完成，没有新增内容。'):r.status==='queued'?(next>Date.now()/1000?'已入队，'+date(next)+' 后可领取。':'已入队，等待处理。'):r.status==='retry'?(next>Date.now()/1000?date(next)+' 后重试。':'等待自动重试。'):r.status==='cancelled'?(r.history_choice==='skip'?'已跳过历史抓取，订阅和增量更新保持不变。':'任务已取消，已保存的内容会保留。'):'本次下载未完成，可以重试。';
 }
 function taskBadge(r){return `<span class="badge ${esc(r.status)}">${esc(window.xarchiveQueue?.taskView?.(r)?.statusLabel??r.status_label??statuses[r.status]??r.status)}</span>`;}
-function taskActions(r,compact=false){
-  const active=taskActive(r)||r.status==='awaiting_confirmation',id=esc(r.id),allowed=window.xarchiveQueue?.taskView?.(r)?.actions??r.actions??{};
-  const canConfirm=allowed.can_confirm??r.status==='awaiting_confirmation';
-  const retry=(allowed.can_retry??(['failed','cancelled','retry'].includes(r.status)&&r.history_choice!=='skip'))
-    ?`<button class="task-retry" data-action="retry" data-id="${id}">重试</button>`:'';
-  const cancel=(allowed.can_cancel??(active||r.status==='failed'))?`<button data-action="cancel" data-id="${id}">取消</button>`:'';
-  const again=(allowed.can_check_again??r.status==='succeeded')?`<button class="task-retry" data-action="download-task" data-id="${id}">再次检查</button>`:'';
+function taskActionFlags(r){
+  const active=taskActive(r)||r.status==='awaiting_confirmation',allowed=window.xarchiveQueue?.taskView?.(r)?.actions??r.actions??{};
+  return {confirm:allowed.can_confirm??r.status==='awaiting_confirmation',
+    retry:allowed.can_retry??(['failed','cancelled','retry'].includes(r.status)&&r.history_choice!=='skip'),
+    cancel:allowed.can_cancel??(active||r.status==='failed'),
+    again:allowed.can_check_again??r.status==='succeeded',
+    remove:allowed.can_delete??!active};
+}
+function taskActions(r,compact=false,stable=false){
+  const id=esc(r.id),allowed=taskActionFlags(r);
+  const control=(key,action,label,attrs='')=>allowed[key]||stable
+    ?`<button type="button"${attrs} data-action="${action}" data-id="${id}"${stable?` data-task-when="${key}"${allowed[key]?'':' hidden'}`:''}>${label}</button>`:'';
+  const retry=control('retry','retry','重试',' class="task-retry"');
+  const cancel=control('cancel','cancel','取消');
+  const again=control('again','download-task','再次检查',' class="task-retry"');
   if(compact){
-    const pending=canConfirm;
+    const pending=allowed.confirm;
     const quick=pending?cancel:retry||again||cancel;
     return `<button class="${pending?'primary':'quiet'}" data-action="task-select" data-id="${id}">${pending?'选择范围':'详情'}</button>`+quick;
   }
   return `<button data-action="user" data-user="${esc(r.user)}">查看归档</button>`
-    +(canConfirm?`<button class="primary" data-action="confirm-history" data-id="${id}" data-choice="all">全部分批下载</button><button data-action="confirm-history" data-id="${id}" data-choice="recent300">最近 300 条含媒体</button><button class="quiet" data-action="confirm-history" data-id="${id}" data-choice="skip">跳过历史抓取</button>`:'')
-    +retry+cancel+again
-    +((allowed.can_delete??!active)?`<button class="quiet danger" data-action="delete" data-id="${id}">删除记录</button>`:'');
+    +control('confirm','confirm-history','全部分批下载',' class="primary" data-choice="all"')
+    +control('confirm','confirm-history','最近 300 条含媒体',' data-choice="recent300"')
+    +control('confirm','confirm-history','跳过历史抓取',' class="quiet" data-choice="skip"')
+    +retry+cancel+again+control('remove','delete','删除记录',' class="quiet danger"');
 }
 function taskProgressSummary(r){
   const summary=window.xarchiveQueue?.taskView?.(r)?.progressSummary??r.progress_summary;
@@ -61,15 +70,22 @@ function taskProgress(r){
   const moving=percent===null&&r.status==='running';
   return `<div class="task-progress${moving?' task-progress-moving':''}"><progress class="task-progress-bar" aria-label="帖子下载进度" aria-valuetext="${label}${percent===null?'':` · ${percent}%`}"${moving?'':` value="${percent??0}"`} max="100"></progress></div>${r.task_kind==='history'?`<p class="task-meta">${label}</p>`:''}`;
 }
-function taskDetails(r){
+function taskDetailResult(r){
+  const count=taskCountSummary(r);
+  return `${taskBadge(r)}<p>${esc(taskResult(r))}</p>${count?`<p>${esc(count)}</p>`:''}${r.error?`<p class="error">${esc(r.error)}</p>`:''}${taskProgress(r)}${taskProgressSummary(r)}`;
+}
+function taskDetailFields(r){
   const lane=r.lane==='fast'?'快通道':r.lane==='slow'?'慢通道':'';
-  return `<div class="task-detail-identity">${avatar(r.user)}<div><h3>@${esc(r.user)}</h3>${xLink(r.user,r.post_id)}<span class="muted small">${esc(taskScope(r))}</span></div></div><div class="task-detail-result">${taskBadge(r)}<p>${esc(taskResult(r))}</p>${taskCountSummary(r)?`<p>${esc(taskCountSummary(r))}</p>`:''}${r.error?`<p class="error">${esc(r.error)}</p>`:''}${taskProgress(r)}${taskProgressSummary(r)}</div><dl class="task-detail-fields"><dt>添加时间</dt><dd>${date(r.created)}</dd><dt>开始时间</dt><dd>${r.started?date(r.started):'尚未开始'}</dd>${lane?`<dt>下载通道</dt><dd><span class="badge">${lane}</span></dd>`:''}<dt>尝试次数</dt><dd>${r.attempts} 次</dd>${r.status==='retry'?`<dt>下次重试</dt><dd>${date(r.next_run)}</dd>`:''}${r.post_id?`<dt>帖子 ID</dt><dd>${esc(r.post_id)}</dd>`:''}<dt>已有归档</dt><dd>${r.archive_posts} 篇帖子</dd><dt>任务编号</dt><dd class="task-id">${esc(r.id)}</dd></dl><div class="actions">${taskActions(r)}</div><p class="task-detail-note">已保存的文件会自动跳过；取消本次任务不会移除更新计划。</p>`;
+  return `<dt>添加时间</dt><dd>${date(r.created)}</dd><dt>开始时间</dt><dd>${r.started?date(r.started):'尚未开始'}</dd>${lane?`<dt>下载通道</dt><dd><span class="badge">${lane}</span></dd>`:''}<dt>尝试次数</dt><dd>${r.attempts} 次</dd>${r.status==='retry'?`<dt>下次重试</dt><dd>${date(r.next_run)}</dd>`:''}${r.post_id?`<dt>帖子 ID</dt><dd>${esc(r.post_id)}</dd>`:''}<dt>已有归档</dt><dd>${r.archive_posts??'—'} 篇帖子</dd><dt>任务编号</dt><dd class="task-id">${esc(r.id)}</dd>`;
+}
+function taskDetails(r){
+  return `<div class="task-detail-identity">${avatar(r.user)}<div><h3>@${esc(r.user)}</h3>${xLink(r.user,r.post_id)}<span class="muted small">${esc(taskScope(r))}</span></div></div><div class="task-detail-result" aria-live="polite">${taskDetailResult(r)}</div><dl class="task-detail-fields">${taskDetailFields(r)}</dl><div class="actions">${taskActions(r,false,true)}</div><p class="task-detail-note">已保存的文件会自动跳过；取消本次任务不会移除更新计划。</p>`;
 }
 function taskCard(r){
   const glyphs={running:'refresh',succeeded:'check',failed:'close',retry:'refresh',awaiting_confirmation:'calendar'};
   const error=r.status==='failed';
   const counts=r.status==='awaiting_confirmation'?taskCountSummary(r):'';
-  return `<article class="task-card ${esc(r.status)}" data-task-id="${esc(r.id)}">
+  return `<article class="task-card ${esc(r.status)}" data-task-id="${esc(r.id)}"${state.task===r.id?' data-task-target':''}>
     <span class="task-icon">${icon(glyphs[r.status]||'download')}</span>
     <div class="task-identity"><div class="task-author"><label class="task-select-label"><input type="checkbox" data-task-bulk-select="${esc(r.id)}" aria-label="选择 @${esc(r.user)} 的任务 ${esc(r.id)}"${taskBulkSelected.has(String(r.id))?' checked':''}></label><button type="button" class="task-author-link" data-action="user" data-user="${esc(r.user)}">@${esc(r.user)}</button>${xLink(r.user,r.post_id)}</div>
       <p class="task-meta">${esc(taskScope(r))} · ${date(r.created)}</p></div>
@@ -263,11 +279,38 @@ function patchTaskList(cards,markup){
 function taskInteractionActive(){
   return !!(document.querySelector('dialog[open]')||document.activeElement?.matches?.('input,select,textarea,[contenteditable]'));
 }
+async function pollTaskDetail(selection){
+  if(!selection||!linkedTask||selection.pending||!taskDetailCurrent(selection))return;
+  selection.pending=true;
+  const dialog=$('task-dialog'),current=()=>dialog.open&&taskDetailCurrent(selection)&&!taskMutationBusy;
+  try{
+    const {task}=await api('/tasks/'+encodeURIComponent(selection.id),'GET',undefined,selection.controller.signal);
+    if(!current()||task?.id!==selection.id)return;
+    linkedTask={archive_posts:linkedTask.archive_posts,...task};
+    taskItems=taskItems.map(item=>item.id===task.id?linkedTask:item);
+    const content=$('task-dialog-content'),allowed=taskActionFlags(linkedTask);
+    for(const [selector,markup] of [['.task-detail-result',taskDetailResult(linkedTask)],['.task-detail-fields',taskDetailFields(linkedTask)]]){
+      const node=content.querySelector(selector);
+      if(node&&node.innerHTML!==markup)node.innerHTML=markup;
+    }
+    for(const button of content.querySelectorAll('[data-task-when]')){
+      const hidden=!allowed[button.dataset.taskWhen];
+      if(hidden&&!button.hidden&&button===document.activeElement)dialog.querySelector('[data-close]')?.focus({preventScroll:true});
+      button.hidden=hidden;
+    }
+  }catch(error){
+    if(error.status===404&&current()){
+      dialog.close();clearTaskDetailSelection();toast('这条下载记录已不存在。');
+    }
+  }finally{selection.pending=false;}
+}
 async function pollTasksView(){
   if(state.view!=='tasks')return;
   updateTaskCooldown();
+  if(taskMutationBusy)return;
+  if($('task-dialog').open)return pollTaskDetail(taskDetailSelection);
   const sequence=renderSequence,view=state;
-  if(taskPoll===sequence||taskMutationBusy||!taskSelectionReady&&!taskLoadError||taskInteractionActive())return;
+  if(taskPoll===sequence||!taskSelectionReady&&!taskLoadError||taskInteractionActive())return;
   taskPoll=sequence;
   try{
     const data=await taskRequest(routeController?.signal);
@@ -582,6 +625,7 @@ function showManagementDelete(user){
 }
 async function handleManagementAction(button){
   const {action,user}=button.dataset;
+  if(action==='management-library-health')return openLibraryHealth();
   const tool=action?.match(/^management-(accounts|maintenance|backups)-(.+)$/);
   if(tool)return runManagementTool(tool[1],tool[2],button.dataset);
   if(action==='management-delete-blogger')return showManagementDelete(user);
@@ -606,7 +650,7 @@ async function refreshManagementFilters(view,control,focusId=control.id){
   if(state!==view)return;
   const focus=document.activeElement===control,start=control.selectionStart,end=control.selectionEnd;
   setManagementOffset(0);
-  const request=route(),sequence=renderSequence;
+  const request=keepMobileFilters(()=>route()),sequence=renderSequence;
   try{await request;}catch(error){handleError(error);}
   if(sequence!==renderSequence)return;
   if(focus&&state.view===view.view&&(!document.activeElement||document.activeElement===document.body||document.activeElement===control)){
@@ -632,7 +676,7 @@ document.addEventListener('change',event=>{
   const view=state,filters=managementFilters[view.view];
   if(!filters||!['sort','health','featured'].includes(field))return;
   clearTimeout(managementSearchTimer);
-  if(field==='featured')return navigate('subscriptions',{featured:control.checked?1:0,plan_order:view.plan_order});
+  if(field==='featured')return keepMobileFilters(()=>navigate('subscriptions',{featured:control.checked?1:0,plan_order:view.plan_order}));
   filters[field]=control.value;
   if(field==='sort'&&view.view==='subscriptions'){
     const params=new URLSearchParams(location.search);
@@ -641,8 +685,9 @@ document.addEventListener('change',event=>{
   }
   return refreshManagementFilters(view,control);
 });
-function settingsHeading(title,description){
-  return `<header class="settings-heading"><h2>${title}</h2>${description?`<p>${description}</p>`:''}</header>`;
+function settingsHeading(title,description,focusId){
+  const target=(focusId?` id="${esc(focusId)}"`:'')+' tabindex="-1"';
+  return `<header class="settings-heading"><h2${target}>${title}</h2>${description?`<p>${description}</p>`:''}</header>`;
 }
 function settingStatus(configured,ready,missing){
   return `<span class="setting-status" data-connected="${!!configured}">${configured?ready:missing}</span>`;
@@ -811,6 +856,7 @@ const managementToolViews=new Map();
 function managementToolPanel(kind,title,description){
   return `<section id="management-${kind}" class="settings-body management-tool" aria-labelledby="management-${kind}-title" tabindex="-1">
     <h3 id="management-${kind}-title">${title}</h3><p class="field-help">${description}</p>
+    ${kind==='maintenance'?'<div class="management-tool-actions"><button type="button" data-action="management-library-health">只读资料库巡检</button></div>':''}
     <div id="management-${kind}-content"><p class="field-help" role="status">正在读取…</p></div>
     <p id="management-${kind}-status" class="management-tool-status" role="status"></p></section>`;
 }
@@ -933,6 +979,143 @@ async function managementAccountAction(view,operation,{id}){
   }
 }
 
+const libraryHealthPath='/maintenance/library-health';
+const libraryHealthKinds={missing:'缺失文件',zero:'零字节文件',orphan:'未索引候选',invalid:'无效引用'};
+const libraryHealthSources={downloads:'新下载',legacy:'旧归档'};
+const libraryHealthReasons={
+  not_configured:'未配置', root_unavailable:'目录不可访问', legacy_unverified:'旧卷未挂载、已断开或无法验活',
+  active_authors:'跳过正在下载的作者', active_scope_unknown:'当前无法确认活跃下载范围',
+  unsafe_scope:'范围不安全', mount_status_unavailable:'无法确认挂载边界', root_changed:'目录已切换',
+  inventory_changed:'文件在检查中变化', index_changed:'数据库在检查中变化',
+  hardlinks_skipped:'跳过无法证实的硬链接', links_skipped:'跳过链接或重解析点', alias_unverified:'存在无法核实的别名或无效路径',
+  inventory_unavailable:'无法完整读取文件目录', reference_unavailable:'部分引用无法读取', reference_limit:'达到引用上限',
+  entry_limit:'达到遍历上限', candidate_limit:'达到候选上限', time_limit:'达到时限',
+};
+let libraryHealthDialog;
+
+function renderLibraryHealth(data){
+  if(!data||data.status==='running')return '<p role="status">正在只读巡检…关闭窗口不会中断后台检查。</p><progress class="management-tool-progress" aria-label="巡检进行中"></progress>';
+  const restart='<button type="button" data-library-health="start">重新巡检</button>';
+  if(data.status!=='completed'||!data.report)return `<p class="error" role="status">巡检未完成，请重试。</p><div class="management-tool-actions">${restart}</div>`;
+  const {roots={},issues=[],truncated,samples_omitted,references_checked,files_checked,duration_ms}=data.report;
+  const coverages=Object.entries(libraryHealthSources).map(([key,label])=>{
+    const scope=roots[key],reason=(scope?.reasons||[]).map(value=>libraryHealthReasons[value]||'范围不确定').join('、');
+    const cover=scope?.coverage==='complete'?'已查完':scope?.coverage==='partial'?'部分检查':'已跳过';
+    return `<li>${label} · ${cover}${reason?`（${reason}）`:''}</li>`;
+  }).join('');
+  const cards=Object.entries(libraryHealthKinds).map(([kind,label])=>`<div><dt>${label}</dt>${Object.entries(libraryHealthSources).map(([key,source])=>{
+    const scope=roots[key],value=scope?.counts?.[kind];
+    const count=value==null?'未判定':managementCount(value)+(scope.coverage==='complete'?'':'（仅已查范围）');
+    return `<dd>${source} ${count}</dd>`;
+  }).join('')}</div>`).join('');
+  const details=Object.entries(libraryHealthKinds).map(([kind,label])=>{
+    const examples=issues.filter(row=>row.kind===kind);
+    return examples.length?`<details class="library-health-details"><summary>${label} · ${managementCount(examples.length)} 条样例</summary><ol>${examples.map(row=>
+      `<li>${libraryHealthSources[row.source]||'储存卷'} · ${row.path?`<code>${esc(row.path)}</code>`:'路径不显示'}${row.media_id!=null?` · 媒体 #${esc(row.media_id)}`:''}</li>`).join('')}</ol></details>`:'';
+  }).join('');
+  return `<p role="status">已检查 ${managementCount(references_checked)} 条引用、${managementCount(files_checked)} 个磁盘媒体，耗时 ${(managementNumber(duration_ms)/1000).toFixed(2)} 秒。</p>
+    <ul class="field-help">${coverages}</ul><dl class="library-health-summary">${cards}</dl>
+    ${truncated?'<p class="field-help">达到扫描限制，所示计数仅代表部分范围，“未判定”不等于零。</p>':''}
+    ${samples_omitted?'<p class="field-help">问题样例有限，未全部列出。</p>':''}
+    <p class="field-help">未索引文件是待复核候选，不能据此删除。本报告不检查视频或图片内容。</p>${details}
+    <div class="management-tool-actions">${restart}<button type="button" data-library-health="copy">复制报告</button>
+    <button type="button" data-library-health="export">下载 JSON</button></div>`;
+}
+
+function libraryHealthCurrent(view){
+  return libraryHealthDialog===view&&view.dialog.open&&!view.abort.signal.aborted;
+}
+async function loadLibraryHealth(view,method='GET',startIfIdle=false){
+  if(!libraryHealthCurrent(view)||view.pending)return;
+  const {abort,content}=view;
+  clearTimeout(view.timer);
+  view.pending=true;
+  try{
+    let data=await api(libraryHealthPath,method,undefined,abort.signal);
+    if(!libraryHealthCurrent(view))return;
+    if(data?.status==='idle'&&startIfIdle)data=await api(libraryHealthPath,'POST',undefined,abort.signal);
+    if(!libraryHealthCurrent(view))return;
+    view.report=data?.status==='completed'?data.report:null;
+    content.innerHTML=renderLibraryHealth(data);
+    if(data?.status==='running')view.timer=setTimeout(()=>loadLibraryHealth(view),1000);
+  }catch(error){
+    if(libraryHealthCurrent(view)&&error.name!=='AbortError'){
+      view.report=null;
+      content.innerHTML='<p class="error" role="alert">未完成读取，请重试。</p><button type="button" data-library-health="retry">重试</button>';
+    }
+  }finally{
+    view.pending=false;
+  }
+}
+
+function openLibraryHealth(){
+  if(libraryHealthDialog?.dialog.open)return;
+  const dialog=document.createElement('dialog'),abort=new AbortController(),routeSignal=routeController?.signal;
+  dialog.className='library-health-dialog';
+  dialog.setAttribute('aria-labelledby','library-health-title');
+  dialog.innerHTML=`<div class="dialog-heading"><h2 id="library-health-title">只读资料库巡检</h2><button type="button" data-library-health="close" autofocus>关闭</button></div>
+    <div data-library-health-content>${renderLibraryHealth(null)}</div><p class="field-help" data-library-health-message role="status"></p>`;
+  const view={dialog,abort,content:dialog.querySelector('[data-library-health-content]')};
+  libraryHealthDialog=view;
+  const stop=()=>{clearTimeout(view.timer);abort.abort();};
+  const close=()=>{stop();if(dialog.open)dialog.close();};
+  routeSignal?.addEventListener('abort',close,{once:true});
+  dialog.addEventListener('cancel',stop,{once:true});
+  dialog.addEventListener('close',()=>{
+    stop();routeSignal?.removeEventListener('abort',close);
+    if(libraryHealthDialog===view)libraryHealthDialog=null;
+    dialog.remove();
+  },{once:true});
+  dialog.onclick=event=>{
+    const action=event.target.closest('[data-library-health]')?.dataset.libraryHealth;
+    if(action==='close')close();
+    else if(action)runLibraryHealthAction(action);
+  };
+  document.body.append(dialog);
+  dialog.showModal();
+  return loadLibraryHealth(view,'GET',true);
+}
+
+async function runLibraryHealthAction(action){
+  const view=libraryHealthDialog;
+  if(!view||!libraryHealthCurrent(view)||view.pending)return;
+  const note=view.dialog.querySelector('[data-library-health-message]');
+  if(action==='start'||action==='retry'){
+    view.report=null;
+    note.textContent='';
+    view.content.innerHTML=renderLibraryHealth(null);
+    return loadLibraryHealth(view,action==='start'?'POST':'GET',action==='retry');
+  }
+  if(!view.report)return;
+  const text=JSON.stringify(view.report,null,2);
+  if(action==='copy'){
+    try{
+      await navigator.clipboard.writeText(text);
+      if(libraryHealthCurrent(view))note.textContent='已复制本次报告。';
+    }catch{
+      if(!libraryHealthCurrent(view))return;
+      // The private site can run on plain HTTP, where navigator.clipboard is unavailable.
+      const active=document.activeElement,field=document.createElement('textarea');
+      field.readOnly=true;field.value=text;
+      field.setAttribute('aria-label','巡检报告文本');
+      view.dialog.append(field);field.select();
+      let copied=false;
+      try{copied=document.execCommand?.('copy')===true;}catch{}
+      field.remove();active?.focus({preventScroll:true});
+      note.textContent=copied?'已复制本次报告。':'无法访问剪贴板，请下载 JSON。';
+    }
+  }else if(action==='export'){
+    const url=URL.createObjectURL(new Blob([text],{type:'application/json'})),link=document.createElement('a');
+    try{
+      link.href=url;link.download='xarchive-library-health.json';
+      document.body.append(link);link.click();
+      note.textContent='已发起本地下载。';
+    }finally{
+      link.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
+    }
+  }
+}
+
 function managementRepairIds(report){
   return (report.anomalies||[]).filter(item=>item.source==='downloads'&&['missing','zero','corrupt'].includes(item.status)).map(item=>item.media_id);
 }
@@ -1039,7 +1222,7 @@ async function managementBackupAction(view,operation,{id}){
   }
 }
 
-const managementSettingsGroups={accounts:'账号',capture:'抓取',schedule:'调度',ai:'AI 与导出',scriptcat:'ScriptCat',storage:'存储与巡检',appearance:'界面与阅读'};
+const managementSettingsGroups={accounts:'账号',capture:'抓取',schedule:'调度',ai:'AI 与导出',scriptcat:'ScriptCat',storage:'存储与巡检',appearance:'界面与阅读','product-info':'关于'};
 const managementSettingsAliases={account:'accounts',updates:'capture',connections:'scriptcat',about:'storage'};
 const managementSettingsFields={
   accounts:[['cookies','主账号 X Cookie','cookies 登录态 凭证 清除 替换 登录'],['management-accounts','多账号池','account 备用账号 新增 编辑 停用 删除 单号测速 独立冷却']],
@@ -1047,8 +1230,9 @@ const managementSettingsFields={
   schedule:[['default-schedule','默认追更周期','schedule 订阅 更新频率 季度 每周 月更 年更 暂停'],['schedule-window','自动工作窗口','window 时区 北京时间 开始 结束'],['schedule-cooldown','限流与冷却','rate limit cooldown 重试 等待']],
   ai:[['export-template','默认导出模板','template 档案 Markdown JSONL 格式 zip'],['export-token-budget','每卷 Token 预算','token 分卷 上下文 预留 32K'],['analysis-connections','分析端口','Webhook OpenAI API 密钥 模型 endpoint 测试连接 连接管理']],
   scriptcat:[['server-origin','安装脚本与站点地址','ScriptCat 脚本猫 安装 更新 地址 内网 公网'],['connection-password','ScriptCat 连接密码','password 密码 修改 清空 验证'],['scriptcat-clients','旧客户端令牌','token 客户端 撤销 连接']],
-  storage:[['management-library-stats','资料库统计','library 归档 帖子 博主 计划'],['management-storage','媒体空间与排行','storage 体积 容量 硬盘 Top 20'],['storage-legacy','新旧媒体卷','legacy 挂载 只读 下载卷'],['management-maintenance','媒体巡检、修复与去重','scan 巡检 快速 深度 零字节 坏文件 修复 去重 重复 硬链接'],['management-backups','SQLite 数据库热备','backup 快照 数据库 备份 热备 下载 删除']],
-  appearance:[['settings-theme','外观主题','theme 深色 暗色 纯黑 浅色 跟随系统 深浅 系统 light dark'],['settings-feed-layout','默认阅读布局','layout 归档 动态 列表 网格 图片墙'],['settings-feed-loading','加载方式','pagination 分页 续加载 无限滚动']],
+  storage:[['management-library-stats','资料库统计','library 归档 帖子 博主 计划'],['management-storage','媒体空间与排行','storage 体积 容量 硬盘 Top 20'],['storage-legacy','新旧媒体卷','legacy 挂载 只读 下载卷'],['management-maintenance','媒体巡检、修复与去重','scan 巡检 快速 深度 零字节 坏文件 修复 去重 重复 硬链接 资料库健康 只读巡检 缺失引用 未索引 孤儿'],['management-backups','SQLite 数据库热备','backup 快照 数据库 备份 热备 下载 删除']],
+  appearance:[['settings-theme','外观主题','theme 深色 暗色 浅色 跟随系统 深浅 系统 light dark'],['settings-feed-layout','默认阅读布局','layout 归档 动态 列表 网格 图片墙'],['settings-feed-loading','加载方式','pagination 分页 续加载 无限滚动']],
+  'product-info':[['settings-current-version','当前版本','关于 拾存 网站版本 站点版本 脚本版本 version'],['settings-version-intro','版本介绍','功能介绍 拾存简介'],['settings-release-notes','版本更新','更新记录 更新日志 发行说明 changelog']],
 };
 const managementSettingsIndex=Object.freeze(Object.entries(managementSettingsFields).flatMap(([group,entries])=>entries.map(([field,label,keywords])=>Object.freeze({group,field,label,keywords}))));
 const getSettingsSearchIndex=()=>managementSettingsIndex.slice();
@@ -1078,7 +1262,7 @@ function managementSettingsResults(query){
 }
 function managementLocal(key){try{return localStorage.getItem(key);}catch{return null;}}
 function managementSaveLocal(key,value){try{localStorage.setItem(key,value);return true;}catch{return false;}}
-const managementThemes={system:'跟随系统',light:'浅色 X 原味',dark:'纯黑 X 深色'};
+const managementThemes={system:'跟随系统',light:'浅色',dark:'深色'};
 function managementTheme(){
   const saved=managementLocal('xarchive_theme');
   return Object.hasOwn(managementThemes,saved)?saved:document.documentElement?.dataset?.theme||'system';
@@ -1088,12 +1272,42 @@ function managementAppearanceSettings(){
   const layout=managementLocal('shicun.feedView'),loading=managementLocal('shicun.feedLoadMode');
   return settingsHeading('界面与阅读','偏好只影响本浏览器，不会更改归档或订阅。')+`
     <div class="settings-body"><form id="settings-appearance-form">
-      <label for="settings-theme">外观主题</label><select id="settings-theme">${managementSelectOptions(managementThemes,managementTheme())}</select>
-      <p class="field-help">切换主题立即生效。</p>
-      <label for="settings-feed-layout">默认阅读布局</label><select id="settings-feed-layout">${managementSelectOptions({stream:'动态列表',gallery:'图片网格'},layout==='gallery'?'gallery':'stream')}</select>
-      <label for="settings-feed-loading">加载方式</label><select id="settings-feed-loading">${managementSelectOptions({infinite:'自动继续加载',pages:'手动分页'},loading==='pages'?'pages':'infinite')}</select>
+      <fieldset class="settings-preference-group"><legend>外观</legend>
+        <div class="settings-preference-row"><label for="settings-theme">外观主题</label><select id="settings-theme" aria-describedby="settings-theme-help">${managementSelectOptions(managementThemes,managementTheme())}</select></div>
+        <p id="settings-theme-help" class="field-help">切换主题立即生效。</p>
+      </fieldset>
+      <fieldset class="settings-preference-group"><legend>阅读</legend>
+        <div class="settings-preference-row"><label for="settings-feed-layout">默认阅读布局</label><select id="settings-feed-layout">${managementSelectOptions({stream:'动态列表',gallery:'图片网格'},layout==='gallery'?'gallery':'stream')}</select></div>
+        <div class="settings-preference-row"><label for="settings-feed-loading">加载方式</label><select id="settings-feed-loading">${managementSelectOptions({infinite:'自动继续加载',pages:'手动分页'},loading==='pages'?'pages':'infinite')}</select></div>
+      </fieldset>
       <div class="settings-save"><button class="primary" type="submit">保存阅读偏好</button></div><p id="appearance-feedback" class="field-help" role="status"></p>
     </form></div>`;
+}
+function managementAboutSettings(){
+  return settingsHeading('关于','拾存 · 私人归档','settings-about-heading')+`
+    <div class="settings-body settings-about">
+      <section aria-labelledby="settings-current-version">
+        <h3 id="settings-current-version" tabindex="-1">当前版本</h3>
+        <dl><dt>网站版本</dt><dd>${esc(settings.site_version||'未标记的构建')}</dd>
+        <dt>ScriptCat（本站可安装）</dt><dd>${esc(settings.scriptcat_version||'暂无法读取')}</dd></dl>
+      </section>
+      <section aria-labelledby="settings-version-intro">
+        <h3 id="settings-version-intro" tabindex="-1">版本介绍</h3>
+        <p>拾存用于归档 X 帖子，把图片和视频保存为本地媒体。订阅计划支持自动批量抓取，在工作台可查看进度、处理任务并浏览归档。</p>
+      </section>
+      <section aria-labelledby="settings-release-notes">
+        <h3 id="settings-release-notes" tabindex="-1">版本更新</h3>
+        <p class="field-help">重建源码的更新记录。XA 编号不是网站或脚本的发行版本。</p>
+        <ul>
+          <li><strong>XA-6</strong> 手机可直达媒体库、工作台、搜索和设置。筛选面板即时更新结果，阅读流和图片网格不再挤在桌面布局里。</li>
+          <li><strong>XA-1</strong> 自动任务可跨天分批继续，沿用已保存进度。</li>
+          <li><strong>XA-2</strong> 删除临时状态快照失败时，保留原有冷却和鉴权状态。</li>
+          <li><strong>XA-3</strong> 对齐重试行为，并用索引加快大库查询。</li>
+          <li><strong>XA-4</strong> 设置新增「关于」，集中查看版本和更新说明。</li>
+          <li><strong>XA-5</strong> 统一桌面与移动端的外观，重排设置分组，改善键盘焦点和移动导航。</li>
+        </ul>
+      </section>
+    </div>`;
 }
 const managementExportDefaultsKey='xarchive_export_defaults';
 function managementExportDefaults(){
@@ -1135,8 +1349,12 @@ async function renderSettings(sequence=renderSequence,signal){
   if(sequence!==renderSequence)return '';
   settings={...data,...values};
   const panels={accounts:accountSettings,capture:downloadSettings,schedule:managementScheduleSettings,ai:managementAiSettings,
-    scriptcat:()=>connectionSettings(clients?.items||[]),storage:storageSettings,appearance:managementAppearanceSettings};
-  const nav=Object.entries(managementSettingsGroups).map(([key,title])=>`<button type="button" data-settings="${key}" aria-current="${section===key?'page':'false'}">${title}${icon('chevron')}</button>`).join('');
+    scriptcat:()=>connectionSettings(clients?.items||[]),storage:storageSettings,appearance:managementAppearanceSettings,
+    'product-info':managementAboutSettings};
+  const glyphs={accounts:'users',capture:'download',schedule:'calendar',ai:'sparkle',scriptcat:'code',storage:'collection',appearance:'monitor','product-info':'info'};
+  const navItems=Object.entries(managementSettingsGroups).map(([key,title])=>`<button type="button" data-settings="${key}" aria-current="${section===key?'page':'false'}"><span class="settings-category">${icon(glyphs[key])}<span>${title}</span></span>${icon('chevron')}</button>`);
+  const nav=`<div class="settings-group-list" role="group" aria-label="归档与服务">${navItems.slice(0,-2).join('')}</div>
+    <div class="settings-group-list" role="group" aria-label="此浏览器与产品">${navItems.slice(-2).join('')}</div>`;
   return `<div id="settings-layout" class="settings-layout settings-split" data-settings-detail="${detail}" data-setting-target="${esc(field)}">
     <div class="settings-search"><label for="settings-search">搜索设置</label><input type="search" id="settings-search" maxlength="100" value="${esc(query)}" placeholder="例如 Cookie、代理或热备" aria-controls="settings-results">
     <div class="settings-results" id="settings-results" role="region" aria-label="设置搜索结果" aria-live="polite"${query.trim()?'':' hidden'}>${managementSettingsResults(query)}</div></div>
@@ -1154,6 +1372,7 @@ function bindManagementSettingsSearch(section){
     const target=destination.closest?.('label')||destination;
     if(highlighted!==target){highlighted?.classList.remove('setting-search-hit');target.classList?.add('setting-search-hit');highlighted=target;}
     if(focus){destination.scrollIntoView?.({block:'nearest'});destination.focus?.({preventScroll:true});}
+    return true;
   };
   input.oninput=()=>{
     results.innerHTML=managementSettingsResults(input.value);
@@ -1167,8 +1386,11 @@ function bindManagementSettingsSearch(section){
     if(button)openSettings({group:button.dataset.settingGroup,query:input.value,field:button.dataset.settingField});
   };
   input.onkeydown=event=>{if(event.key==='Enter'){event.preventDefault();results.querySelector('[data-setting-field]')?.click();}};
-  back.onclick=()=>navigate('settings');
-  highlight(layout.dataset.settingTarget,true);
+  back.onclick=async()=>{
+    if(!await navigate('settings'))return;
+    document.querySelector(`.settings-nav [data-settings="${section}"]`)?.focus({preventScroll:true});
+  };
+  if(!highlight(layout.dataset.settingTarget,true)&&section==='product-info')$('settings-about-heading')?.focus({preventScroll:true});
 }
 function bindSettings(){
   const group=managementSettingsGroup();

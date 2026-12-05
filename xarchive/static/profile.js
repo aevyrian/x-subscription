@@ -316,7 +316,7 @@ async function profileReadBlogger(page){
   return (Array.isArray(data)?data:data.items||[]).find(item=>item.user===page.user)||null;
 }
 
-async function renderBloggerProfile(sequence=renderSequence,signal){
+async function renderBloggerProfile(sequence=renderSequence,signal,restore){
   const current=getProfileRoute();
   if(!current)return '';
   if(!/^[a-z0-9_]{1,15}$/.test(current.user))return empty('X 博主账号无效','请检查链接中的账号名称。');
@@ -326,7 +326,7 @@ async function renderBloggerProfile(sequence=renderSequence,signal){
     capture(profileReadBlogger(page),blogger=>{page.blogger=blogger;},message=>{page.bloggerError=message||'博主资料暂时无法读取。';}),
     capture(api(profileTaskQuery(page.user,10),'GET',undefined,signal),data=>{page.taskStatus=data;},()=>{page.statusError=true;}),
     downloads?capture(api(profileTaskQuery(page.user,PROFILE_TASK_LIMIT,page.offset),'GET',undefined,signal),data=>{page.taskList=data;},message=>{page.listError=message||'请重试。';})
-      :capture(renderArchive(sequence,signal),html=>{page.feed=html;},message=>{page.feedError=message||'请重试。';}),
+      :capture(renderArchive(sequence,signal,restore),html=>{page.feed=html;},message=>{page.feedError=message||'请重试。';}),
   ]);
   if(!profileIsCurrent(page))return '';
   if(!downloads&&page.blogger)rows.set(page.user,page.blogger);
@@ -499,6 +499,10 @@ async function profileSavePlan(page,control,schedule,enabled){
 }
 
 function profileNotify(data){
+  if(typeof showDuplicateIntake==='function'&&showDuplicateIntake(data)){
+    window.xarchiveQueue?.refresh?.(true);
+    return;
+  }
   window.xarchiveQueue?.notifyQueued?.(data);
   toast(data.duplicate?'已有任务，未重复添加':'已加入下载队列');
   overview().catch(()=>{});
@@ -568,12 +572,15 @@ async function profileMutateTask(page,operation,id,choice){
   controls.forEach(button=>{button.disabled=true;});
   if(errorNode)errorNode.hidden=true;
   try{
-    const data=operation==='check'?await api('/tasks','POST',{url:task.url,mode:'download'})
+    const data=operation==='check'?await api('/tasks','POST',{url:task.url,mode:'download',on_duplicate:'recheck'})
       :await api(`/tasks/${encodeURIComponent(id)}/${operation}`,'POST',operation==='confirm'?{choice}:undefined);
-    if(operation==='check'||operation==='confirm'&&choice!=='skip')window.xarchiveQueue?.notifyQueued?.(data);
     dialog?.close();page.openTask=null;
     const message={confirm:choice==='skip'?'已跳过历史抓取，订阅计划保留':'已加入下载队列',retry:'已请求重试',cancel:'任务已取消',delete:'下载记录已删除',check:'已提交再检查任务'};
-    toast(message[operation]);
+    if(operation==='check'&&typeof showDuplicateIntake==='function'&&showDuplicateIntake(data))window.xarchiveQueue?.refresh?.(true);
+    else{
+      if(operation==='check'||operation==='confirm'&&choice!=='skip')window.xarchiveQueue?.notifyQueued?.(data);
+      toast(message[operation]);
+    }
     await profileRefreshTasks(page,true);
     overview().catch(()=>{});
   }catch(error){

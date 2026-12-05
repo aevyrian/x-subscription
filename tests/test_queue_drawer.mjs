@@ -117,7 +117,7 @@ function fixture({ stats, tasks, api, refreshArchive, mobile = true, rail = fals
   }
   const viewport = events({ matches: mobile });
   const window = events({ location: { search: '' }, matchMedia(query) {
-    assert.equal(query, '(width < 768px)');
+    assert.equal(query, '(width <= 768px)');
     return viewport;
   } });
   const calls = [], statsSeen = [], taskChanges = [], opened = [], timers = new Map();
@@ -190,6 +190,41 @@ test('右栏在空闲启动也加载七态 DTO，动作、冷却与进度采用�
   assert.equal(view.actions.can_cancel,false);
   assert.equal(f.queue.taskView(task('unknown','running',{progress:3,total_posts:500})).progress.max,0);
   assert.equal(f.queue.taskView(task('known','running',{progress:3,progress_total:10})).progress.percent,30);
+});
+
+test('可核实的重试倒计时在本地刷新，到期不承诺开始且与下一次状态同步', async () => {
+  let item = task('retry','retry',{wait_state:{code:'retry_delay',until:EPOCH/1000+3},
+    wait_reason:'旧快照不得覆盖服务端新状态'});
+  const f=fixture({rail:true,tasks:()=>overview([item],{active:1})});
+  await f.start();
+  await f.queue.openDrawer();
+  const reads=f.get(OVERVIEW).length, rowText=()=>f.byClass('body').textContent;
+  assert.match(rowText(),/等待自动重试.*还需等待 3 秒/);
+  await f.advance(1000);
+  assert.match(rowText(),/还需等待 2 秒/);
+  assert.equal(f.get(OVERVIEW).length,reads,'倒计时不触发网络读取');
+  await f.advance(2000);
+  assert.match(rowText(),/等待时间已到，正在等待队列更新/);
+  assert.doesNotMatch(rowText(),/还需等待|旧快照/);
+  item=task('retry','running',{progress:1});
+  await f.advance(2000);
+  assert.equal(f.get(OVERVIEW).length,reads+1);
+  assert.match(rowText(),/下载中.*已处理 1 条帖子/);
+  assert.doesNotMatch(rowText(),/等待时间已到/);
+});
+
+test('队列文案区分领取门槛和忙槽，未知原因保持中立', () => {
+  const f=fixture();
+  for(const [code,label] of [
+    ['work_window','北京时间 08:00–18:00'],['scheduled_spacing','派发间隔'],
+    ['account_cooldown','可用 X 账号限流'],['maintenance','归档维护'],
+    ['same_post','同一帖子'],['same_author','同一博主'],['lane_busy','槽位已占用'],
+    ['unclaimed','等待工作线程'],['account_unavailable','等待可用的 X 账号'],['novel','已入队，等待处理'],
+  ]){
+    const result=f.queue.taskView(task('sample','queued',{wait_state:{code,until:null}})).result;
+    assert.ok(result.includes(label),code);
+    if(code!=='lane_busy')assert.doesNotMatch(result,/槽位已占用/);
+  }
 });
 
 test('下载摘要可见头像，处理速度来自同一次运行的新增媒体差值', async () => {
@@ -645,6 +680,31 @@ test('CSS 将浮层贴在左栏底部，手机队列与底栏使用同一个断�
   const css = readFileSync(cssFile, 'utf8');
   assert.match(css, /\.xa-queue-root\s*\{\s*display:\s*none/);
   assert.match(css, /\.x-rail-end\s*>\s*:is\(\.xa-queue-drawer,\s*#settings-menu\)\s*\{[^}]*position:\s*fixed[^}]*inset:\s*auto\s+auto\s+max\(56px/);
-  assert.match(css, /@media\s*\(width\s*<\s*768px\)\s*\{\s*\.xa-queue-root\s*\{[^}]*--x-bottom-height[^}]*position:\s*fixed/);
+  assert.match(css, /@media\s*\(width\s*<=\s*768px\)\s*\{\s*\.xa-queue-root\s*\{[^}]*--x-bottom-height[^}]*position:\s*fixed/);
   assert.match(css, /\.xa-queue-root:has\(> \.xa-queue-drawer:not\(\[hidden\]\)\)\s*\{\s*display:\s*grid/);
+});
+
+
+test('队列用概览的重试许可渲染真实按钮，解除阻塞后可重试', async () => {
+  const evidence = process.env.XA3_RETRY_FIXTURE &&
+    JSON.parse(readFileSync(process.env.XA3_RETRY_FIXTURE, 'utf8'));
+  const id = evidence?.identifier ?? 'fixture-retry';
+  for (const [phase, allowed] of [['blocked', false], ['available', true]]) {
+    const data = evidence?.[phase].overview ??
+      overview([task(id, 'failed', { actions: { can_retry: allowed, can_cancel: true, can_delete: true } })]);
+    const f = fixture({ tasks: () => data });
+    f.window.location.search = '?view=tasks';
+    await f.start();
+    await f.queue.openDrawer();
+    const row = find(f.byClass('list'), node => node.dataset.taskId === id);
+    assert.ok(row, 'The task must be rendered');
+    const retry = f.button('重试', row);
+    assert.equal(Boolean(retry), allowed, phase + ' Retry button');
+    if (allowed) {
+      await retry.click();
+      assert.deepEqual(f.calls.filter(call => call.method === 'POST').map(call => call.path), ['/tasks/' + id + '/retry']);
+    } else {
+      assert.ok(f.button('取消任务', row) || f.button('取消', row), 'Other allowed actions remain available');
+    }
+  }
 });

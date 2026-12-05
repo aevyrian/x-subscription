@@ -157,6 +157,10 @@ function feedCopyHTML(content,id,long=false,expanded=false){
   if(!content)return '';
   return `<div class="feed-copy-block"><p id="${id}" class="feed-copy${long?' is-long-copy':''}">${postCopy(content)}</p>${expanded?'':`<button type="button" class="text-button feed-copy-toggle" data-action="feed-copy-toggle" aria-controls="${id}" aria-expanded="false" hidden>显示更多</button>`}</div>`;
 }
+function archivePostRecheckURL(post){
+  const source=typeof post?.url==='string'&&/^https:\/\/(?:x\.com|twitter\.com)\/[A-Za-z0-9_]{1,15}\/status\/([0-9]{1,25})$/.exec(post.url);
+  return source&&source[1]===String(post.id)?post.url:'';
+}
 function postCard(post, expanded = false, eager = false){
   const id = esc(post.id), name = esc(post.display_name || post.user);
   const published=postTimestamp(post.posted_at);
@@ -172,6 +176,7 @@ function postCard(post, expanded = false, eager = false){
     ${postReferences(post)}${postGallery(post, expanded, eager)}
     ${post.note ? `<p class="feed-note"><strong>备注</strong>${esc(post.note)}</p>` : ''}
     ${details}
+    ${expanded&&archivePostRecheckURL(post)?`<button type="button" class="text-button feed-detail-recheck" data-action="recheck-post" data-id="${id}">再次检查此帖</button>`:''}
     ${feedActions(post,post.media.length)}
   </article>`;
 }
@@ -214,7 +219,7 @@ function searchBloggerCard(blogger){
   const schedule = blogger.schedule === 'daily' ? '每天（旧计划）' : cadence[blogger.schedule] || '未设计划';
   const next = !blogger.schedule ? '未设计划' : blogger.schedule === 'once' ? '不自动更新' : !blogger.enabled ? '已暂停' : date(blogger.next_run);
   const active = blogger.active_task;
-  return `<article class="feed-person-result">
+  return `<article class="feed-person-result" data-author-row="${user}">
     <header class="feed-byline"><button class="feed-avatar" data-action="user" data-user="${user}" aria-label="浏览 @${user} 的归档">${avatar(blogger.user,blogger.display_name)}</button>
       <div class="feed-person"><button class="feed-name" data-action="user" data-user="${user}">${esc(blogger.display_name || blogger.user)}</button><span class="feed-caption">@${user}</span></div>
       ${xLink(blogger.user)}</header>
@@ -275,7 +280,7 @@ function registerVideos(page,data){
 function videoCard(item){
   const post=posts.get(item.post_id),id=esc(item.post_id),name=esc(item.display_name||item.user);
   const index=Number(item.video_count)>1?`· 视频 ${Number(item.video_index)||1}/${Number(item.video_count)}`:'';
-  return `<article class="feed-entry feed-video-entry" data-post-id="${id}" aria-label="${name} 的视频">
+  return `<article class="feed-entry feed-video-entry" data-post-id="${id}" data-media-row="${item.media_id}" aria-label="${name} 的视频">
     ${feedByline(post,index)}
     ${feedCopyHTML(item.text,`video-copy-${item.media_id}`,item.postKind==='long')}
     <div data-video-card="${item.media_id}"></div>
@@ -283,13 +288,14 @@ function videoCard(item){
     ${feedActions(post,1,`<a class="feed-details-link" href="${esc(item.url)}?download=1" aria-label="下载原文件" title="下载原文件" download>${icon('download')}</a>`,'video')}
   </article>`;
 }
-async function renderVideoFeed(sequence,signal){
+async function renderVideoFeed(sequence,signal,restore){
   const filters={...Object.fromEntries(archiveParams()),order:state.order};
   if(filters.view==='profile')filters.include_replies??='0';
   const data=await api('/media/videos?'+videoFeedParams(filters),'GET',undefined,signal);
   if(sequence!==renderSequence||signal?.aborted)return '';
   total=data.total;posts=new Map();postOrder=[];rows=new Map();
-  const page=feedPage={sequence,video:true,filters,items:[],byId:new Map(),cursors:new Set(),infinite:true};
+  const page=feedPage={sequence,video:true,filters,items:[],byId:new Map(),cursors:new Set(),infinite:true,depth:1,
+    seed:feedSeed,replaying:Boolean(restore)};
   const items=registerVideos(page,data);
   return `<div id="feed-items" class="feed-list">${items.map(videoCard).join('')}</div>
     <div id="feed-empty"${items.length?' hidden':''}>${empty('没有匹配的视频',filters.view==='profile'
@@ -316,8 +322,9 @@ function hydrateVideoCards(list,page){
   if(!player||!list)return;
   reel??=player.createPlayer({
     fetch:async(...args)=>{
+      const epoch=authEpoch;
       const response=await fetch(...args);
-      if(response.status===401&&typeof showAuth==='function')showAuth(false);
+      if(response.status===401&&epoch===authEpoch&&!args[1]?.signal?.aborted)showAuth(false);
       return response;
     },
     onPostChange:updateVideoPost,
@@ -329,7 +336,8 @@ function hydrateVideoCards(list,page){
     if(!item)continue;
     container.replaceChildren();
     player.mountInline(container,item,{player:reel,openOptions:()=>({
-      items:page.items,nextCursor:page.cursor,limit:FEED_PAGE_SIZE,filters:page.filters,scroller:archiveScroller()
+      items:page.items,nextCursor:page.cursor,limit:FEED_PAGE_SIZE,filters:page.filters,scroller:archiveScroller(),
+      canRestore:()=>feedPage===page&&page.sequence===renderSequence
     })});
   }
 }
@@ -338,6 +346,7 @@ async function restoreVideoCard(page,position){
   if(page.cursor===position.entryCursor&&position.cursor!==page.cursor){
     page.appendController?.abort();page.appendController=undefined;
     const added=registerVideos(page,{items:position.items,next_cursor:position.cursor});
+    page.depth+=position.pagesLoaded||0;
     const list=$('feed-items');
     list.insertAdjacentHTML('beforeend',added.map(videoCard).join(''));
     if(added.length)$('feed-empty').hidden=true;
@@ -351,11 +360,12 @@ async function restoreVideoCard(page,position){
   if(feedPage===page)window.XArchiveVideoPlayer.restorePlayback({...position,restorePosition:false,findItem:id=>
     document.querySelector(`[data-x-video-media-id="${id}"]`)});
 }
-function archivePageMode(){return feedLoadMode==='pages'||state.offset>0;}
+function archivePageMode(restore){return state.offset>0||(restore?.infinite===undefined?feedLoadMode==='pages':!restore.infinite);}
 function feedIsBookmarks(){return isBookmarkScope()||(typeof profileIsBookmarks==='function'&&profileIsBookmarks());}
 function archiveParams(offset=state.offset){
   const params=new URLSearchParams({favorite:feedIsBookmarks()&&!state.post,limit:FEED_PAGE_SIZE,offset,seed:feedSeed,snapshot:feedSnapshot});
-  for(const [key,value] of Object.entries(filters()))if(value)params.set(key,value);
+  for(const [key,value] of Object.entries(filters()))if(value&&key!=='author')params.set(key,value);
+  if(state.author&&!state.user)params.set('user',state.author);
   if(state.view==='images'||state.view==='long_quote')params.set('view',state.view);
   if(state.view==='images')params.set('kind','image');
   if(state.view==='videos'&&state.post)params.set('kind','video');
@@ -368,6 +378,7 @@ function resetArchiveSurface(){
   feedPage?.appendController?.abort();
   feedPage=undefined;
   feedObserver?.disconnect();
+  feedObserver=undefined;
   feedLayoutObserver?.disconnect?.();
   galleryLayout=undefined;
   $('feed-sentinel').hidden=true;
@@ -445,6 +456,7 @@ function syncArchiveControls(){
   const chips=[
     state.q&&['q','搜索：'+state.q],
     state.kind&&['kind',({image:'图片',video:'视频',text:'纯文字'})[state.kind]],
+    state.author&&['author','作者：@'+state.author],
     dates&&['dates',`${state.date_from||'不限'} 至 ${state.date_to||'不限'}`],
     notes&&['note','有备注'],
     orientation&&['orientation',orientation],
@@ -475,11 +487,11 @@ function openFilterDraft(){
   $('feed-has-note').checked=state.has_note;
   $('feed-date-from').value=state.date_from;
   $('feed-date-to').value=state.date_to;
-  $('feed-load-mode').value=archivePageMode()?'pages':'infinite';
+  $('feed-load-mode').value=archivePageMode(feedPage)?'pages':'infinite';
   $('feed-load-preferences').hidden=isVideoFeed();
   $('feed-tag-search').value='';
   $('feed-filter-error').textContent='';
-  const params=new URLSearchParams({limit:1000,favorite:feedIsBookmarks(),user:state.user});
+  const params=new URLSearchParams({limit:1000,favorite:feedIsBookmarks(),user:state.user||state.author||''});
   const key=params.toString(),controller=new AbortController();
   const draft=filterDraft={controller,selected:new Set(tagList(state.tags||state.tag)),items:filterTagCache.get(key),error:''};
   loadCollectionFilter(draft);
@@ -672,7 +684,7 @@ function renderFilterTags(){
     if(input.checked)selected.add(input.value);else selected.delete(input.value);
   };
 }
-function applyFilterDraft(event){
+function applyFilterDraft(event,{live=false,resetAuthor=false}={}){
   event.preventDefault();
   if(!filterDraft)return;
   const date_from=$('feed-date-from').value,date_to=$('feed-date-to').value;
@@ -685,10 +697,12 @@ function applyFilterDraft(event){
   const media=feedMediaFilters({orientation:$('feed-orientation').value,min_duration:min,max_duration:max,min_size},kind);
   const list=[...filterDraft.selected],mode=$('feed-load-mode').value==='pages'?'pages':'infinite';
   const values={...feedRouteValues(),...media,has_note:$('feed-has-note').checked,date_from,date_to,
-    kind:selectedKind,tags_mode:$('feed-tags-mode').value==='all'?'all':'',collection_id:$('feed-collection').value,
+    kind:selectedKind,author:resetAuthor?'':state.author,tags_mode:$('feed-tags-mode').value==='all'?'all':'',collection_id:$('feed-collection').value,
     include_replies:!$('feed-replies-label').hidden&&$('feed-include-replies').checked?1:'',
     tag:list.length===1?list[0]:'',tags:list.length>1?list.join(','):''};
   if(!isVideoFeed()){feedLoadMode=mode;savePreference('feedLoadMode',mode);}
+  $('feed-filter-error').textContent='';
+  if(live)return keepMobileFilters(()=>navigate(state.view,values));
   dismissPopup(true);
   return navigate(state.view,values);
 }
@@ -739,8 +753,8 @@ function emptyArchive(){
   return empty('归档中还没有帖子','添加 X 帖子链接或博主账号，已保存的内容会出现在这里。',true);
 }
 
-async function renderArchive(sequence = renderSequence, signal){
-  if(isVideoFeed())return renderVideoFeed(sequence,signal);
+async function renderArchive(sequence = renderSequence, signal,restore){
+  if(isVideoFeed())return renderVideoFeed(sequence,signal,restore);
   let data;
   for(;;){
     data=await api('/posts?'+archiveParams(), 'GET', undefined, signal);
@@ -756,7 +770,8 @@ async function renderArchive(sequence = renderSequence, signal){
   posts=new Map();postOrder=[];
   const items=registerPosts(data.items);
   total = data.total;
-  feedPage={sequence,nextOffset:state.offset+data.items.length,infinite:!state.post&&!archivePageMode()};
+  feedPage={sequence,nextOffset:state.offset+data.items.length,infinite:!state.post&&!archivePageMode(restore),
+    depth:1,seed:feedSeed,snapshot:feedSnapshot,replaying:Boolean(restore)};
   const authors = data.bloggers || [];
   rows = new Map(authors.map(blogger => [blogger.user, blogger]));
   let matches = '';
@@ -804,34 +819,37 @@ function updateFeedFooter(){
     const submit=$('feed-page-form').querySelector?.('button');
     if(submit)submit.disabled=pageCount===1;
   }
-  const sentinel=$('feed-sentinel'),status=$('feed-status'),button=$('feed-load-more');
+  const sentinel=$('feed-sentinel'),status=$('feed-status'),button=$('feed-load-more'),replaying=page.replaying;
   sentinel.hidden=!page.infinite||(!total&&!shown&&!more);
-  button.hidden=!more||Boolean(page.appendController)||Boolean(page.mutations);
+  button.hidden=!more||replaying||Boolean(page.appendController)||Boolean(page.mutations);
   button.textContent=page.error?'重试加载':'加载更多';
   status.classList.toggle('is-loading',Boolean(page.appendController));
   status.textContent=page.appendController?'正在加载更多…':page.error?'加载失败，可以重试。'
     :more?`已加载 ${shown} / ${total} ${page.video?unit:'篇'}`:`已浏览全部 ${total} ${unit}`;
-  bindInfiniteScroll(sentinel,!sentinel.hidden&&more&&!page.appendController&&!page.mutations&&!page.error);
+  bindInfiniteScroll(sentinel,!sentinel.hidden&&more&&!replaying&&page.restoredAt===undefined&&!page.appendController&&!page.mutations&&!page.error);
 }
 function bindInfiniteScroll(sentinel=$('feed-sentinel'),active=!sentinel.hidden){
   feedObserver?.disconnect();
+  feedObserver=undefined;
   if(active&&typeof IntersectionObserver==='function'){
-    feedObserver??=new IntersectionObserver(entries=>{
-      if(entries.some(entry=>entry.isIntersecting))return loadMorePosts();
+    const page=feedPage,observer=feedObserver=new IntersectionObserver(entries=>{
+      if(feedObserver===observer&&feedPage===page&&entries.some(entry=>entry.isIntersecting))return loadMorePosts();
     },{root:typeof archiveScroller==='function'&&archiveScroller()!==window?archiveScroller():null,rootMargin:'400px 0px'});
     feedObserver.observe(sentinel);
   }
 }
 
-async function loadMorePosts(){
+async function loadMorePosts(replaySequence){
   const page=feedPage;
-  if(!page?.infinite||page.appendController||page.mutations||!feedHasMore(page))return;
+  if(!page?.infinite||page.sequence!==renderSequence||!$('feed-items')||page.appendController||page.mutations||
+    (page.replaying&&replaySequence!==page.sequence)||!feedHasMore(page))return false;
+  page.restoredAt=undefined;
   page.error=false;
   const controller=page.appendController=new AbortController();
   updateFeedFooter();
   try{
     const data=await api(page.video?'/media/videos?'+videoFeedParams(page.filters,page.cursor):'/posts?'+archiveParams(page.nextOffset),'GET',undefined,controller.signal);
-    if(feedPage!==page||controller.signal.aborted)return;
+    if(feedPage!==page||page.sequence!==renderSequence||controller.signal.aborted)return false;
     total=data.total;
     const items=page.video?registerVideos(page,data):registerPosts(data.items);
     if(!page.video)page.nextOffset=data.items.length?page.nextOffset+data.items.length:total;
@@ -840,7 +858,9 @@ async function loadMorePosts(){
     if(page.video)hydrateVideoCards(list,page);
     if(items.length)$('feed-empty').hidden=true;
     enhanceFeedEntries(list);
-  }catch(error){if(feedPage===page&&!controller.signal.aborted&&error.name!=='AbortError')page.error=true;}
+    page.depth++;
+    return true;
+  }catch(error){if(feedPage===page&&!controller.signal.aborted&&error.name!=='AbortError')page.error=true;return false;}
   finally{
     if(page.appendController===controller){
       page.appendController=undefined;
@@ -852,6 +872,11 @@ async function loadMorePosts(){
 function updateFeedTop(){
   const top=typeof archiveScrollTop==='function'?archiveScrollTop():window.scrollY;
   $('feed-top').hidden=!feedPage||top<=window.innerHeight;
+  // Keep the restored depth even when the sentinel is already within the prefetch margin.
+  if(feedPage?.restoredAt!==undefined&&Math.abs(top-feedPage.restoredAt)>1){
+    feedPage.restoredAt=undefined;
+    updateFeedFooter();
+  }
 }
 
 function enhanceFeedEntries(list){
@@ -925,6 +950,7 @@ function changeFeedView(view){
   const boundary=($('profile-tab-bar')||$('view-header')).getBoundingClientRect?.().bottom||0;
   const anchor=list&&captureFeedAnchor(list,boundary);
   feedView=view;savePreference('feedView',view);syncFeedViewButtons();
+  if(pendingReturn===renderSequence)return route();
   if(!list)return;
   feedLayoutObserver?.disconnect?.();
   galleryLayout=undefined;
@@ -937,12 +963,17 @@ function changeFeedView(view){
   }
 }
 
-function captureFeedAnchor(list,boundary){
+function feedAnchorId(row,selector){
+  return selector==='[data-media-row]'?row.dataset.mediaRow:
+    selector==='[data-profile-task-row]'?row.dataset.profileTaskRow:
+    selector==='[data-author-row]'?row.dataset.authorRow:row.dataset.postId;
+}
+function captureFeedAnchor(list,boundary,limit=window.innerHeight,selector='[data-post-id]'){
   let anchor;
-  for(const card of list.querySelectorAll('[data-post-id]')){
+  for(const card of list.querySelectorAll(selector)){
     const {top,bottom}=card.getBoundingClientRect();
-    if(bottom<=boundary||top>=window.innerHeight)continue;
-    if(!anchor||Math.abs(top-boundary)<Math.abs(anchor.top-boundary))anchor={id:card.dataset.postId,top};
+    if(bottom<=boundary||top>=limit)continue;
+    if(!anchor||Math.abs(top-boundary)<Math.abs(anchor.top-boundary))anchor={id:feedAnchorId(card,selector),top};
   }
   return anchor;
 }

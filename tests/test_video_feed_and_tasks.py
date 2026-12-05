@@ -1,6 +1,8 @@
+import re
 import sqlite3
 import tempfile
 import unittest
+from contextlib import contextmanager
 from unittest.mock import patch
 
 from xarchive.store import Store, public_task
@@ -302,3 +304,255 @@ class TaskBulkTest(StoreTest):
         self.assertEqual(self.store.query("SELECT user,last_task FROM subscriptions"), [dict(user='alice', last_task=None)])
         self.assertEqual(self.store.query("SELECT id FROM posts"), [dict(id='12')])
         self.assertEqual(self.store.query("SELECT post_id FROM media"), [dict(post_id='12')])
+
+
+class TaskRetryReadTest(unittest.TestCase):
+    def setUp(self):
+        from fastapi.testclient import TestClient
+        from xarchive.app import create_app
+
+        root = self.enterContext(tempfile.TemporaryDirectory())
+        with patch.dict('os.environ', {'XARCHIVE_LEGACY_MEDIA': '', 'XARCHIVE_SHARE_ORIGIN': ''}):
+            app = create_app(root, run_worker=False)
+        self.store = app.state.store
+        self.client = self.enterContext(TestClient(app))
+        self.script = TestClient(app)
+        self.addCleanup(self.script.close)
+        self.assertEqual(self.client.post('/api/v1/auth/setup', json={'password': 'fixture-admin-only'}).status_code, 200)
+        token = self.client.post('/api/v1/clients', json={'name': 'Retry fixture'}).json()['token']
+        self.script.headers['Authorization'] = 'Bearer ' + token
+
+    def task(self, identifier, status, *, url='https://x.com/fixture/status/100', post_id='100',
+             kind='single', source='website', history_choice=''):
+        self.store.execute(
+            'INSERT INTO tasks(id,user,url,post_id,task_kind,source,status,history_choice,limit_count,next_run,created) '
+            "VALUES (?,'fixture',?,?,?,?,?,?,0,0,1)", (identifier, url, post_id, kind, source, status, history_choice),
+        )
+
+    def read_surfaces(self, identifier):
+        endpoints = (('list', self.client, '/api/v1/tasks?limit=100'),
+                     ('overview', self.client, '/api/v1/tasks/overview?limit=50'),
+                     ('detail', self.client, f'/api/v1/tasks/{identifier}'),
+                     ('script_detail', self.script, f'/api/v1/tasks/{identifier}'))
+        payloads = {}
+        for name, client, path in endpoints:
+            response = client.get(path)
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertNotIn('"retry_blocked"', response.text)
+            payloads[name] = response.json()
+        return payloads
+
+    def assert_read_retry(self, identifier, allowed):
+        payloads = self.read_surfaces(identifier)
+        rows = {name: data['task'] if 'task' in data else next(row for row in data['items'] if row['id'] == identifier)
+                for name, data in payloads.items()}
+        actions = {name: row['actions']['can_retry'] for name, row in rows.items()}
+        self.assertTrue(all(type(value) is bool for value in actions.values()), actions)
+        self.assertEqual(actions, dict.fromkeys(rows, allowed))
+        for name, row in rows.items():
+            self.assertEqual(row['id'], identifier)
+            self.assertIn('lane', row)
+            self.assertIn('wait_reason', row)
+            self.assertEqual(set(row['actions']), {'can_cancel', 'can_retry', 'can_delete', 'can_confirm'})
+            self.assertEqual('archive_posts' in row, name in ('list', 'overview'))
+        self.assertIn('archive_path', payloads['detail'])
+        self.assertEqual(payloads['detail'], payloads['script_detail'])
+
+    def bulk_body(self, identifier):
+        return dict(action='retry', scope='selected', task_ids=[identifier])
+
+    def preview(self, identifier, eligible):
+        response = self.client.post('/api/v1/tasks/bulk/preview', json=self.bulk_body(identifier))
+        self.assertEqual(response.status_code, 200, response.text)
+        preview = response.json()
+        self.assertEqual((preview['matched'], preview['eligible'], preview['skipped']), (1, eligible, 1 - eligible))
+        return preview['snapshot_id']
+
+    def test_existing_blockers_match_bulk_preview_for_every_read_path(self):
+        cases = (
+            ('same-kind', {}, {}, 'queued', False),
+            ('active-running', {}, {}, 'running', False),
+            ('active-retry', {}, {}, 'retry', False),
+            ('confirmation-legacy', {}, {'kind': 'legacy'}, 'awaiting_confirmation', False),
+            ('legacy-candidate', {'kind': 'legacy'}, {}, 'queued', False),
+            ('repair-blocker', {}, {'source': 'maintenance_repair', 'url': 'https://x.com/renamed/status/100'}, 'queued', False),
+            ('repair-candidate', {'source': 'maintenance_repair'}, {'url': 'https://x.com/renamed/status/100'}, 'queued', False),
+            ('independent-kind', {}, {'kind': 'incremental'}, 'queued', True),
+            ('different-post', {}, {'source': 'maintenance_repair', 'url': 'https://x.com/fixture/status/200',
+                                     'post_id': '200'}, 'queued', True),
+            ('null-post', {'post_id': None}, {'source': 'maintenance_repair', 'url': 'https://x.com/fixture',
+                                            'post_id': None}, 'queued', True),
+        )
+        for name, failed, blocker, status, allowed in cases:
+            with self.subTest(case=name):
+                self.store.execute('DELETE FROM tasks')
+                self.task('fixture-retry', 'failed', **failed)
+                self.task('fixture-blocker', status, **blocker)
+                snapshot = self.preview('fixture-retry', int(allowed))
+                if allowed:
+                    self.assert_read_retry('fixture-retry', True)
+                    result = self.client.post('/api/v1/tasks/bulk',
+                                              json=dict(self.bulk_body('fixture-retry'), snapshot_id=snapshot))
+                    self.assertEqual((result.status_code, result.json()['affected']), (200, 1))
+                else:
+                    result = self.client.post('/api/v1/tasks/fixture-retry/retry')
+                    self.assertEqual((result.status_code, result.json()), (400, {'error': '该对象已有活动任务'}))
+                    self.assert_read_retry('fixture-retry', False)
+
+    def test_late_blocker_refuses_single_and_both_bulk_writes_then_recovers(self):
+        identifier = 'fixture-retry'
+        self.task(identifier, 'failed')
+        self.assert_read_retry(identifier, True)
+        snapshot = self.preview(identifier, 1)
+        self.task('fixture-blocker', 'queued')
+        before = self.store.query('SELECT * FROM tasks ORDER BY id')
+
+        single = self.client.post(f'/api/v1/tasks/{identifier}/retry')
+        self.assertEqual((single.status_code, single.json()), (400, {'error': '该对象已有活动任务'}))
+        body = self.bulk_body(identifier)
+        bulk = self.client.post('/api/v1/tasks/bulk', json=dict(body, snapshot_id=snapshot))
+        self.assertEqual((bulk.status_code, bulk.json()), (409, {'error': '任务范围或状态已改变，请重新预览'}))
+        for body in (body, dict(action='retry', q=identifier)):
+            direct = self.client.post('/api/v1/tasks/bulk', json=body)
+            self.assertEqual(direct.status_code, 200, direct.text)
+            self.assertEqual({key: direct.json()[key] for key in ('affected', 'matched', 'skipped')},
+                             dict(affected=0, matched=1, skipped=1))
+        self.assertEqual(self.store.query('SELECT * FROM tasks ORDER BY id'), before)
+
+        self.assertEqual(self.client.post('/api/v1/tasks/fixture-blocker/cancel').status_code, 200)
+        self.assert_read_retry(identifier, True)
+        self.preview(identifier, 1)
+        self.assertEqual(self.client.post(f'/api/v1/tasks/{identifier}/retry').json(), {'ok': True})
+        self.assertEqual(self.store.query('SELECT status FROM tasks WHERE id=?', (identifier,)), [{'status': 'queued'}])
+
+    def test_skipped_history_and_permissions_keep_existing_semantics(self):
+        identifier = 'fixture-skip'
+        self.task(identifier, 'awaiting_confirmation', kind='history')
+        confirmed = self.client.post(f'/api/v1/tasks/{identifier}/confirm', json={'choice': 'skip'})
+        self.assertEqual(confirmed.status_code, 200, confirmed.text)
+        self.assertIs(confirmed.json()['task']['actions']['can_retry'], False)
+        self.assert_read_retry(identifier, False)
+        self.preview(identifier, 0)
+        single = self.client.post(f'/api/v1/tasks/{identifier}/retry')
+        self.assertEqual((single.status_code, single.json()), (400, {'error': '该对象已有活动任务'}))
+        for path in ('/api/v1/tasks', '/api/v1/tasks/overview'):
+            self.assertEqual(self.script.get(path).status_code, 403)
+        self.assertEqual(self.script.post(f'/api/v1/tasks/{identifier}/retry').status_code, 403)
+        self.assertEqual(self.script.post('/api/v1/tasks/bulk/preview', json=self.bulk_body(identifier)).status_code, 403)
+        missing = self.client.get('/api/v1/tasks/missing')
+        self.assertEqual((missing.status_code, missing.json()), (404, {'error': '任务不存在'}))
+
+    def test_retry_reads_keep_sql_statement_count_flat_as_pages_grow(self):
+        for i in range(12):
+            self.task(f'failed-{i}', 'failed')
+        self.task('fixture-blocker', 'queued')
+        trace = []
+        connect = self.store.connect
+
+        @contextmanager
+        def traced_connect():
+            with connect() as db:
+                db.set_trace_callback(trace.append)
+                yield db
+
+        def read(path, size):
+            trace.clear()
+            response = self.client.get(f'{path}?limit={size}')
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertEqual(len(response.json()['items']), size)
+            return sum(sql.lstrip().upper().startswith('SELECT') for sql in trace)
+
+        with patch.object(self.store, 'connect', traced_connect):
+            for path in ('/api/v1/tasks', '/api/v1/tasks/overview'):
+                with self.subTest(path=path):
+                    small, large = read(path, 2), read(path, 12)
+                    self.assertGreater(small, 0)
+                    self.assertEqual(small, large)
+
+
+class TaskRetryPlanTest(StoreTest):
+    def seed_retry_queue(self, size):
+        with self.store.connect() as db:
+            db.execute('DELETE FROM tasks')
+            db.executemany(
+                'INSERT INTO tasks(id,user,post_id,url,task_kind,source,status,limit_count,next_run,created) '
+                "VALUES (?,'fixture',?,?,'single','website','retry',0,1800000000,1)",
+                ((f'retry-{i:05}', str(i), f'https://x.com/fixture/status/{i}') for i in range(size)),
+            )
+
+    def trace_read(self, read, *, steps=False):
+        statements = []
+        ticks = 0
+        connect = self.store.connect
+
+        def tick():
+            nonlocal ticks
+            ticks += 1
+            return 0
+
+        @contextmanager
+        def traced_connect():
+            with connect() as db:
+                db.set_trace_callback(statements.append)
+                if steps:
+                    db.set_progress_handler(tick, 100)
+                yield db
+
+        with patch.object(self.store, 'connect', traced_connect):
+            result = read()
+        return result, statements, ticks * 100
+
+    def retry_plan(self, statements):
+        sql = [query for query in statements if ' AS retry_blocked' in query and
+               ('WHERE status IN (\'retry\')' in query or 'LIMIT 50 OFFSET 0' in query)]
+        self.assertEqual(len(sql), 1, statements)
+        return sql[0], [row['detail'] for row in self.store.query('EXPLAIN QUERY PLAN ' + sql[0])]
+
+    def test_real_task_read_plans_search_both_blocker_keys(self):
+        self.seed_retry_queue(1200)
+        for read in (self.store.task_overview, lambda: self.store.list_tasks(limit=50)):
+            with self.subTest(read=read):
+                _, statements, _ = self.trace_read(read)
+                _, plan = self.retry_plan(statements)
+                blockers = [line for line in plan if re.search(r'\b(?:SCAN|SEARCH) other\b', line)]
+                self.assertEqual(len(blockers), 2, plan)
+                self.assertTrue(any(re.search(r'\bSEARCH other\b.*\btasks_active\b.*\(url=\?', line)
+                                    for line in blockers), plan)
+                self.assertTrue(any(re.search(r'\bSEARCH other\b.*\btasks_post_active\b.*\(post_id=\?', line)
+                                    for line in blockers), plan)
+
+    def test_overview_retry_work_is_linear_without_blocker_matches(self):
+        samples = []
+        for size in (1200, 2400):
+            self.seed_retry_queue(size)
+            result, _, steps = self.trace_read(self.store.task_overview, steps=True)
+            self.assertEqual(result['counts']['all'], size)
+            self.assertEqual(len(result['items']), 12)
+            self.assertTrue(all(task['actions']['can_retry'] is True for task in result['items']))
+            self.assertGreater(steps, 0)
+            samples.append(steps)
+        self.assertLessEqual(samples[1], samples[0] * 2.3, samples)
+        # Indexed SQLite 3.49 uses about 144 steps/row including the outer scan/sort.
+        # Leave room for VM variations without allowing a growing per-row budget.
+        for size, steps in zip((1200, 2400), samples):
+            self.assertLessEqual(steps, 180 * size, samples)
+
+    def test_url_and_repair_branches_match_independently_with_no_cross_row_leak(self):
+        self.seed_retry_queue(4)
+        self.store.execute("UPDATE tasks SET source='maintenance_repair' WHERE id='retry-00001'")
+        with self.store.connect() as db:
+            db.executemany(
+                'INSERT INTO tasks(id,user,post_id,url,task_kind,source,status,limit_count,next_run,created) '
+                "VALUES (?,'fixture',?,?,'single','website','failed',0,0,1)",
+                (
+                    ('url-only', '10', 'https://x.com/fixture/status/0'),
+                    ('post-only', '1', 'https://x.com/renamed/status/1'),
+                    ('both', '1', 'https://x.com/fixture/status/1'),
+                    ('neither', '10', 'https://x.com/fixture/status/10'),
+                ),
+            )
+        items = self.store.list_tasks('attention')['items']
+        self.assertEqual({task['id']: task['actions']['can_retry'] for task in items if task['status'] == 'failed'},
+                         {'url-only': False, 'post-only': False, 'both': False, 'neither': True})
+        self.store.retry('neither')
+        self.assertEqual(self.store.query("SELECT status FROM tasks WHERE id='neither'"), [{'status': 'queued'}])

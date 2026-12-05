@@ -25,7 +25,7 @@ function management(api) {
     esc: value => String(value ?? '').replace(/[<>&"]/g, c => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' }[c])),
     date: value => String(value || '—'), icon: () => '', avatar: () => '', xLink: () => '', empty: title => title,
     scheduleOptions: () => '<option value="weekly">每七天一次</option>', toast: message => notices.push(message),
-    handleError: error => { throw error; }, route: async () => {}, overview: async () => {}, showEdit: () => {},
+    handleError: error => { throw error; }, route: async () => {}, keepMobileFilters: load => load(), overview: async () => {}, showEdit: () => {},
     navigate: (...args) => navigations.push(args),
     pagination: () => {}, confirm: () => true, window: { scrollY: 200, scrollTo() {},addEventListener(name,fn){windowEvents.set(name,fn);},dispatchEvent(event){themeEvents.push(event);windowEvents.get(event.type)?.(event);} },
     CustomEvent: class {constructor(type,{detail}){this.type=type;this.detail=detail;}},
@@ -47,10 +47,10 @@ test('体积可读，零值和非数字不显示 NaN', () => {
     ['0 B', '1023 B', '1.5 KB', '428 MB', '0 B', '0 B']);
 });
 
-test('七组设置和中英文关键词可直达真实字段与旧链接', () => {
+test('八组设置和中英文关键词可直达真实字段与旧链接', () => {
   const m=management();
   const index=m.context.window.XArchiveManagement.getSettingsSearchIndex();
-  assert.deepEqual([...new Set(index.map(row=>row.group))],['accounts','capture','schedule','ai','scriptcat','storage','appearance']);
+  assert.deepEqual([...new Set(index.map(row=>row.group))],['accounts','capture','schedule','ai','scriptcat','storage','appearance','product-info']);
   for(const [query,group,field] of [['COOKIE','accounts','cookies'],['代理','capture','proxy'],['Webhook','ai','analysis-connections'],['热备','storage','management-backups'],['去重','storage','management-maintenance'],['深色','appearance','settings-theme']]) {
     const hits=m.run(`managementSettingsMatches(${JSON.stringify(query)})`);
     assert.ok(hits.some(row=>row.group===group&&row.field===field),query);
@@ -418,7 +418,7 @@ test('资料库承接四项全库统计，展示新旧媒体比例与前二十�
       post_count: 9, media_count: 4, media_bytes: 2048, legacy_bytes: 1024 })) }));
   m.run("state={view:'settings',section:'about'}");
   const page = await m.run('renderSettings()');
-  assert.match(page, /data-settings="storage" aria-current="page">存储与巡检/);
+  assert.match(page, /data-settings="storage" aria-current="page"><span class="settings-category">[^]*?存储与巡检/);
   assert.match(page, /全库统计[\s\S]*management-storage[\s\S]*下载引擎[\s\S]*备份/);
   const loading = m.run('bindSettings()');
   assert.match(m.node('management-storage').innerHTML, /正在读取/);

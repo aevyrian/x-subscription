@@ -350,17 +350,18 @@ class AccountPool:
                        (now, screen_name is not None, name, now, account_id, credential_revision))
             return True
 
-    def effective_cooldown_until(self, now=None, *, db=None):
+    def effective_cooldown_until(self, now=None, *, db=None, preferred_id=None, keep_dispatch_gate=False):
         now = time.time() if now is None else now
         with (self.store.connect() if db is None else nullcontext(db)) as db:
             if not db.in_transaction:
                 db.execute('BEGIN')
             shared = _deadline(_setting(db, SHARED_COOLDOWN_KEY))
-            if shared > now:
-                return shared
-            rows = db.execute("SELECT cookies_json,cooldown_until FROM x_accounts WHERE enabled=1 AND auth_state!='invalid'")
-            first = min((row['cooldown_until'] for row in rows if _cookies(_decode(row['cookies_json']))), default=0)
-            return first if first > now else 0
+            sql = "SELECT cookies_json,cooldown_until FROM x_accounts WHERE enabled=1 AND auth_state!='invalid'"
+            rows = db.execute(sql) if preferred_id is None else db.execute(sql + ' AND id=?', (preferred_id,))
+            first = min((row['cooldown_until'] for row in rows if _cookies(_decode(row['cookies_json']))), default=None)
+            # The scheduler's existing shared gate still applies if all accounts are unavailable.
+            until = (shared if keep_dispatch_gate else 0) if first is None else max(shared, first)
+            return until if until > now else 0
 
     def _probe_context(self, account_id):
         with self.store.connect() as db:

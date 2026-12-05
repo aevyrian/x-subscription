@@ -41,7 +41,7 @@
     const railMore = document.getElementById('rail-more'), mobileMore = document.getElementById('mobile-more');
     const mobileMenu = document.getElementById('mobile-queue-trigger');
     const desktopFeedback = document.getElementById('queue-feedback');
-    const narrow = window.matchMedia('(width < 768px)');
+    const narrow = window.matchMedia('(width <= 768px)');
     const root = element('div', 'root'), drawer = element('section', 'drawer');
     drawer.id = 'xa-queue-drawer';
     drawer.setAttribute('aria-labelledby', 'xa-queue-title');
@@ -136,6 +136,30 @@
     return { completed, scanned, media, max, percent: max ? Math.floor(completed * 100 / max) : null };
   }
 
+  const waitLabels = {
+    global_cooldown: '整个队列限流冷却', account_cooldown: '可用 X 账号限流冷却',
+    work_window: '慢通道仅在北京时间 08:00–18:00 开工', scheduled_spacing: '自动更新受派发间隔限制',
+    retry_delay: '等待自动重试', not_due: '未到可领取时间',
+    maintenance: '归档维护暂缓领取', same_post: '同一帖子有任务在处理', same_author: '同一博主有任务在处理',
+    account_unavailable: '等待可用的 X 账号', lane_busy: '本通道的下载槽位已占用',
+    unclaimed: '已到可领取时间，等待工作线程', waiting: '已入队，等待处理',
+  };
+  const cooldownScope = scope => ({task:'仅此任务',account:'当前账号',shared:'共享凭据'})[scope] || '任务';
+  function remaining(ms) {
+    const seconds = Math.ceil(ms / 1000);
+    if (seconds < 60) return seconds + ' 秒';
+    const minutes = Math.ceil(seconds / 60);
+    return minutes < 60 ? minutes + ' 分钟' : Math.floor(minutes / 60) + ' 小时 ' + minutes % 60 + ' 分钟';
+  }
+
+  function observedWait(item, now) {
+    const { code, until } = item.wait_state, end = when(until);
+    if (end && end <= now) return {text:'等待时间已到，正在等待队列更新', end:0};
+    const label = code === 'task_cooldown' ? cooldownScope(item.cooldown_scope) + '限流冷却' :
+      Object.hasOwn(waitLabels,code) ? waitLabels[code] : waitLabels.waiting;
+    return {text:end ? label + ' · ' + localDate(end) + ' 后可再尝试' : label, end};
+  }
+
   function taskView(item, now = Date.now(), sharedUntil = session?.cooldown) {
     const status = item.status, pending = status === 'awaiting_confirmation', active = ['queued','running','retry'].includes(status);
     const defaults = {
@@ -159,8 +183,11 @@
       if (next > Math.max(now, cooldown)) waiting.push(`${localDate(next)} 后${status === 'retry' ? '重试' : '开始'}`);
       if (status === 'retry' && !cooldown && (item.cooldown_reason || item.error)) waiting.push(item.cooldown_reason || item.error);
     }
-    const waitReason = typeof item.wait_reason === 'string' ? item.wait_reason : (pending ? '请选择历史下载范围' : waiting.length ? waiting.join(' · ') :
-      status === 'retry' ? '等待自动重试' : status === 'queued' ? '已入队，等待开始' : '');
+    const observed = item.wait_state && ['queued','retry'].includes(status) ? observedWait(item, now) : null;
+    const countdown = observed ? observed.end : cooldown;
+    const waitingStatus = pending || status === 'queued' || status === 'retry';
+    const waitReason = observed?.text ?? (waitingStatus && typeof item.wait_reason === 'string' ? item.wait_reason : (pending ? '请选择历史下载范围' : waiting.length ? waiting.join(' · ') :
+      status === 'retry' ? '等待自动重试' : status === 'queued' ? '已入队，等待开始' : ''));
     const statusLabel = item.status_label ?? states[status] ?? '未知状态';
     const progressSummary = item.progress_summary ?? [
       `已扫描 ${progress.scanned} 条帖子`, `新增 ${amount(item.new_posts)} 条帖子、${amount(item.new_media)} 份媒体`,
@@ -172,7 +199,7 @@
         (cancelledHistory(item) ? '已跳过历史抓取，订阅和增量更新保持不变。' : '任务已取消，已保存的内容会保留。') :
         status === 'succeeded' ? (amount(item.new_posts) || amount(item.new_media) ?
           `本次新增 ${amount(item.new_posts)} 篇帖子、${amount(item.new_media)} 份媒体。` : '检查完成，没有新增内容。') : ''),
-      cooldown > now && (status === 'queued' || status === 'retry') ? `还需等待 ${Math.ceil((cooldown-now)/60000)} 分钟` : '',
+      countdown > now && (status === 'queued' || status === 'retry') ? `还需等待 ${remaining(countdown-now)}` : '',
       status === 'retry' && item.error && !waitReason.includes(item.error) ? item.error : '',
     ].filter(Boolean).join(' · ');
     return {statusLabel, actions, waitReason, progressSummary, progress, result};
@@ -440,8 +467,8 @@
     try {
       if (action === 'check_again') {
         if (!item.url) throw Error('没有可再次检查的原始地址。');
-        const data = await s.hooks.api('/tasks','POST',{url:item.url,mode:'download'},s.controller.signal);
-        if (s === session) feedback(s,data.duplicate ? '已在队列中' : '已加入下载队列');
+        const data = await s.hooks.api('/tasks','POST',{url:item.url,mode:'download',on_duplicate:'recheck'},s.controller.signal);
+        if (s === session && !s.hooks.onDuplicate?.(data)) feedback(s,data.duplicate ? '已有任务，未重复添加' : '已加入下载队列');
       } else {
         await s.hooks.api('/tasks/' + encodeURIComponent(item.id) + '/' + action, 'POST', body, s.controller.signal);
       }
@@ -568,9 +595,15 @@
     clearTimeout(s.timer);
     if (s !== session || document.hidden) return;
     const now = Date.now(), cooldown = s.cooldown - now;
+    const countdownTick = (s.open || s.rail) ? Math.min(...s.items.map(item => {
+      const left = when(item.wait_state?.until) - now;
+      if (left <= 0) return Infinity;
+      const step = left > 60000 ? 60000 : 1000;
+      return now + (left % step || step);
+    })) : Infinity;
     const next = Math.min(s.flight ? Infinity : s.nextStats, !s.flight && hot(s, now) ? s.nextTasks : Infinity,
       cooldown > 0 ? now + (cooldown % 60000 || 60000) : Infinity,
-      s.feedbackUntil > now ? s.feedbackUntil : Infinity);
+      s.feedbackUntil > now ? s.feedbackUntil : Infinity, countdownTick);
     if (!Number.isFinite(next)) return;
     s.timer = setTimeout(() => {
       if (s !== session || document.hidden) return;

@@ -1,197 +1,100 @@
-当前源码线为 `rebuild`。历史整站发行参见 [v1.0.14](https://github.com/aevyrian/x-subscription/releases/tag/v1.0.14)，当前 ScriptCat 基线为 1.5.0。运维及数据入口见 [OPS.md](OPS.md)。
+**English** · [简体中文](README.zh-CN.md)
 
-# 拾存 · X 下载与归档
+# XArchive · 拾存
 
-**把想留住的帖子，放进自己的空间。**
+**Keep the X posts you want to revisit in a library you control.**
 
-拾存是一个自托管的 X / Twitter 归档工具：从 X 页面或网站添加帖子与博主，由 gallery-dl 保存文字、图片和视频，再在私人网站里浏览、播放、收藏和整理。后端、网站和 ScriptCat 脚本共用同一套数据；一个 Docker 镜像即可运行。
+XArchive is a self-hosted archive for X (Twitter). Save individual posts or subscribe to authors in your own library, then browse, play, search, and organize the results. Use the web app on its own, or add the optional ScriptCat companion to submit from X.
 
-[正式版 v1.0.13](https://github.com/aevyrian/x-subscription/releases/tag/v1.0.13) · [更新说明](CHANGELOG.md) · [NAS 部署模板](compose.nas.yaml)
+[Quick start](#quick-start) · [ScriptCat setup](#scriptcat-companion) · [Version tree](docs/VERSIONS.md#english)
 
-## 能做什么
+## What you can do
 
-| 使用场景 | 功能 |
-| --- | --- |
-| 随手保存 | 添加单条帖子，或按智能历史范围收藏博主；支持图片、视频和纯文字帖 |
-| 持续更新 | 三天、七天、月、季度、年或仅一次；默认季度，自动更新在白天分散安排，已有媒体跳过下载 |
-| 私人浏览 | 单列信息流、全库随机浏览、发帖时间排序、搜索及媒体类型筛选 |
-| 全站搜索 | 名字、历史昵称或X号关联帖子、书签、周期、最近成功更新和任务，支持立即更新 |
-| 找回喜欢的内容 | 帖子书签、标签和备注；博主星标精选；计划支持星标优先、仅看星标和排序 |
-| 看图与播放 | 完整适配的图片预览、纯媒体查看器、同帖左右切换、视频播放与拖动进度 |
-| 在 X 页面操作 | ScriptCat 浮窗下载当前帖、查看博主订阅状态和更新计划、手动更新或打开对应归档 |
-| 分享 | 复制 X 原帖链接、保存媒体文件；可选独立单帖分享页，支持撤销 |
-| 稳定保存 | SQLite 持久队列、失败重试、取消、重启恢复；配置、数据库及下载保存在数据卷 |
+- **Archive posts and authors.** Save text, images, and videos from individual posts. Set up recurring author updates and choose a history range when a larger backfill needs confirmation.
+- **Make the library yours.** Browse the feed and media viewer, search posts and authors, and use bookmarks, tags, notes, and starred authors to find things again.
+- **See what the queue is doing.** Tasks persist across restarts. The queue shows progress and waits, including upstream cooldowns. You can cancel or retry eligible tasks.
+- **Share a post when you choose.** Copy the original link or save media locally. A separately configured share origin can serve revocable pages for individual posts without opening the private library.
 
-界面跟随系统浅色 / 深色，适配 4K、1080P 和手机宽度。下载页固定使用轻松浏览卡片，保留筛选、详情和原有操作，不再提供布局选择。信息流保持单列，随机浏览的同一轮分页顺序稳定，点击「换一批」重新打乱。
+## See it in use
 
-## 工作方式
+XA-6 puts Library, Workbench, Search, and Settings in the mobile tab bar. The Library filter sheet updates the list as you choose. Desktop keeps the sidebar and quick search with Ctrl+K (Command+K on macOS).
 
-```text
-X 页面 → ScriptCat 浮窗 ─┐
-                        ├→ 后端 API → 持久任务队列 → gallery-dl → 文件仓库
-归档网站 ────────────────┘                                  ↓
-                                                    网站浏览与管理
-```
+These screenshots show the web app in Chrome with synthetic data. XA-6 is a source checkpoint, not a native client or a published release.
 
-gallery-dl 负责解析与下载；拾存负责队列、计划、归档索引和界面。无需填写 X 开发者 API Key，X 登录状态通过网站设置中的 Cookie 提供。能下载哪些内容取决于账号权限和 X 实际返回范围。
+![Mobile reading feed, 390 px](docs/screenshots/xa6-mobile-feed.png)
 
-## Docker 启动
+![Mobile Library filter sheet, 390 px](docs/screenshots/xa6-mobile-filters.png)
 
-需要已有 Docker Engine 与 Compose。正式版提供 `linux/amd64` 和 `linux/arm64` 镜像，无需本机安装 Python 或编译源码。
+![Settings → About on mobile in dark mode, 390 px](docs/screenshots/xa6-mobile-about.png)
 
-1. 在 [正式版附件](https://github.com/aevyrian/x-subscription/releases/tag/v1.0.13) 下载 `xarchive-docker-v1.0.13.zip` 并解压。
-2. 在解压目录执行：
+![Desktop library, 1440 px](docs/screenshots/xa6-desktop.png)
 
-```sh
-docker compose pull
-docker compose up -d
-```
-
-先在私有环境中显式设置 XARCHIVE_IMAGE，优先采用发行 IMAGE.txt 给出的镜像摘要。仓库和镜像当前保持私有，需要有权访问的 GitHub 账号；使用具有 `read:packages` 权限的个人访问令牌，通过 `docker login ghcr.io -u 你的GitHub用户名` 的交互密码提示登录，不把令牌写入 Compose。镜像若由管理员改为公开后可匿名拉取。认证说明见 [GitHub 官方文档](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry)。
-
-版本号固定便于回退；要使用另一版本，在私有 `.env` 中设置 `XARCHIVE_IMAGE=ghcr.io/aevyrian/x-subscription:目标版本`。Release 的 `IMAGE.txt` 给出不可变镜像摘要，`SHA256SUMS.txt` 可校验下载附件。[Docker Hub](https://hub.docker.com/r/aevyrian/x-subscription) 私有镜像 `aevyrian/x-subscription:1.0.13` 由发布后的镜像同步流程提供；同步成功后两架构与 GHCR 摘要一致。使用 Docker Hub 时先执行 `docker login`，再在 Compose 同目录的私有 `.env` 中设置 `XARCHIVE_IMAGE=aevyrian/x-subscription:1.0.13`，然后执行原来的 `docker compose pull` 和 `docker compose up -d`。
-
-需要从源码构建时，下载源码包，在源码目录执行 `docker compose -f compose.yaml -f compose.build.yaml up -d --build`；它使用本地 `xarchive:local` 镜像。
-
-打开 **http://127.0.0.1:8787**，首次进入设置网站密码。默认只允许本机访问；局域网 / NAS 使用见下节。
-
-数据位于 `archive-data` 命名卷，容器内目录如下：
+## How it works
 
 ```text
-/data/
-├── config/       # 数据库、Cookie、设置、头像缓存及 gallery-dl 去重库
-└── downloads/    # 按博主保存的媒体和每帖 JSON
+Web app or ScriptCat → FastAPI → SQLite-backed queue and scheduler
+                                      ↓
+                                  gallery-dl
+                                      ↓
+                        Media files + SQLite index → Web library
 ```
 
-查看服务状态：`docker compose ps`；健康接口：`http://127.0.0.1:8787/health`。停止用 `docker compose down`，数据卷保留。**不要加 `-v`，它会删除数据卷。**
+The server downloads and indexes content. There is no X developer API key step. If downloads need an X session, configure its Cookie in the website's X sign-in settings. The Cookie stays on the server and is not passed to ScriptCat. What can be saved depends on X availability, rate limits, and what the session can access. The archive cannot guarantee complete history.
 
-## 飞牛 / NAS
+## Quick start
 
-使用 [compose.nas.yaml](compose.nas.yaml)，它把配置和媒体分开挂载到宿主机。以下操作在新项目目录进行，已有安装先备份，保留其原有数据路径和部署配置。
+Run these commands from a fresh source checkout or an extracted source archive. Start **one** of the two options below. Both start with local-only access.
 
-1. 准备 `data/config` 和 `data/downloads` 两个目录，让容器用户有读写权限。模板默认 UID / GID 为 `10001:10001`；可通过 `PUID`、`PGID` 改为 NAS 上实际拥有这些目录的用户。
-2. 模板默认只绑定本机环回地址；需要在内网直接访问时，将 `XARCHIVE_BIND` 设为 NAS 的局域网 IP。`XARCHIVE_PORT` 默认 `8787`，使用前确认没有被占用。可在同目录私有 `.env` 文件中设置这些值。
-3. 执行 `docker compose -f compose.nas.yaml pull`，再执行 `docker compose -f compose.nas.yaml up -d`。内网通过 `http://NAS内网IP:8787` 访问，外网继续通过配置好的可信 HTTPS 域名访问；两个入口都需要原网站密码。
+### Docker Compose
 
-Linux 终端准备默认目录权限的示例：
+With Docker Engine and Compose installed, build the checked-out source. The main [Compose file](compose.yaml) requires an explicit image reference, even when the [build override](compose.build.yaml) sets the service image to `xarchive:local`.
+
+On macOS or Linux:
 
 ```sh
-mkdir -p data/config data/downloads
-sudo chown -R 10001:10001 data/config data/downloads
+export XARCHIVE_IMAGE=xarchive:local
+docker compose -f compose.yaml -f compose.build.yaml up -d --build
 ```
 
-只对本项目的新目录设置权限；已有媒体仓库按其实际权限配置挂载，避免递归修改旧目录。内网可直接使用 NAS 私有 IP 的 HTTP 入口，外网使用带可信证书的 HTTPS 域名。**内网 HTTP 传输不加密，网站密码、会话及填写的 Cookie 等敏感内容可能被同网段监听；只在自己信任的内网使用。** 模板不自动配置证书或 HTTPS。单帖分享使用独立域名，配置见下文。
+In Windows PowerShell:
 
-HTTPS 反向代理或隧道应保留原始 Host，并传递 `X-Forwarded-Proto: https`。Uvicorn 默认启用代理头处理，但只信任本机环回地址；容器内代理需将 `FORWARDED_ALLOW_IPS` 配置为受控代理地址或专用 Docker 网段，并保持该网段在重建后稳定。后端端口按需要绑定 NAS 内网地址、本机环回或专用容器网络，不无条件信任任意来源的代理头。上线后需要实际验证 HTTPS 登录、Secure 会话和同源提交，不能仅凭域名或健康接口判断完成。
+```powershell
+$env:XARCHIVE_IMAGE = 'xarchive:local'
+docker compose -f compose.yaml -f compose.build.yaml up -d --build
+```
 
-## 第一次使用
+For a prebuilt release you can access, verify its attachments against `SHA256SUMS.txt`, set `XARCHIVE_IMAGE` to the digest reference in its `IMAGE.txt`, then use `docker compose pull` and `docker compose up -d` with the base template. The [version tree](docs/VERSIONS.md#english) distinguishes release tags from the XA change series.
 
-1. **登录网站**：首次设置至少 8 字符的网站密码，后续用它进入私人归档。
-2. **连接 X**：在设置的 X 登录状态中填写当前账号 Cookie，支持 Cookie 请求头或 Netscape cookies.txt 内容，至少包含有效的 `auth_token`。需要代理时，在 **设置 → 下载与更新 → 下载代理** 填写服务端可访问的 HTTP / HTTPS 代理地址；地址和凭据不会回显，留空保留现有配置，勾选「清除当前代理」可恢复直接连接。
-3. **添加内容**：填写 X 帖子链接、博主主页或 `@用户名`。博主默认检查历史范围并按季度增量更新，也可选三天、七天、一个月、一年或一次性；单帖始终只下载一次。
+The Compose template publishes to loopback only and keeps config and downloads together in the `archive-data` named volume. `docker compose down` stops the service. Do not add `-v` unless you intend to delete that volume.
 
-自动更新的开始时间随机安排在**北京时间08:00–18:00**，已开始的长任务允许完成。首次升级将现有全部订阅统一改为季度，日期与时刻分散在未来三个月，原已暂停的计划继续暂停；之后各自按周期推进。自动任务有派发间隔，过期计划会分散恢复，避免启动后整库同时入队；手动“立即更新”和手动重试仍立即入队。一次性不会再自动更新，旧版脚本的每天周期继续兼容。
+### Run locally with Python 3.12
 
-历史补齐与正常增量更新独立排队。历史发现超过 **1000 条含媒体帖子**时，下载页会进入「待确认」：可选「全部分批下载」「最近 300 条」或「跳过历史抓取」。跳过只影响历史抓取，已有归档、订阅和增量更新保留；最近 300 条表示含媒体帖子数量，不代表已补齐全部历史。待确认不会拦住其他任务。总帖数取不到时显示「总帖数未知」，取得时标明「X 显示 N 条帖子」，该数可能包含回复或转帖，不等于可抓取总量；媒体扫描未结束时显示「至少 N 条含媒体帖子」，结束后显示「已发现 N 条含媒体帖子」，只描述实际发现范围，不混用媒体文件数。
+On macOS or Linux:
 
-首次抓取只读取一次账号资料：X 返回有效总帖数且不超过 **300 条**时保存文字和媒体；超过 300 条或无法取得可靠总数时，优先使用现有媒体接口，跳过纯文字。媒体预检按唯一帖子计数，最多探测到第 **1001 条**即停止等待确认，不为统计总量扫描全部历史；已取得的帖子资料会暂存复用。
+```sh
+python3.12 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+.venv/bin/python -m uvicorn xarchive.app:create_app --factory --host 127.0.0.1 --port 8787 --workers 1 --no-access-log --timeout-graceful-shutdown 25
+```
 
-历史按小批次让出队列；分页游标只在本页处理安全完成后保存，半页中断会回放本页，并跳过已完成帖子与媒体。任何阶段遇到限流都立即暂停，包括扫描不足 **600 条**时；优先遵守 `Retry-After` 和重置时间，无有效提示时退避 15 分钟。这里的 300、600、1000 均按帖子计算，一帖多图仍只计一条。
-
-可读取范围取决于 X 对当前登录状态开放的接口结果。媒体接口返回结束表示本轮可访问列表结束，不能据此保证已取得账号全部远古历史。升级前的在途任务保留原范围；新增历史任务采用上述策略，已有归档不重新初始化。
-
-下载页可直接取消任务、删除已结束任务记录，无二次确认。批量删除、重试、取消覆盖**当前搜索和筛选的全部任务**，包括其他分页；不适用的项目会跳过并显示数量。删除任务不删除帖子、媒体或订阅；活动任务需先取消再删除记录。
-
-所有页面共用上方的搜索框：输入名字、历史昵称或 `@X号` 后，搜索结果同时展示该博主的归档帖子和更新信息。博主卡可直接查看书签、调整计划、筛选任务或立即更新；“最近成功更新”显示已记录的博主更新成功时间，任务记录删除后仍保留；该时间与单帖成功均不保证全部历史已补齐。“内容收录到”显示已有归档中最新帖子的时间，不保证包含X未开放的内容。
-
-任务卡及详情中的X链接可以打开对应博主或原帖，方便用保存Cookie的同一X账号检查权限或手动关注。API 或范围不明确的限流按凭据共享冷却，整个下载队列统一等待；可确认只影响当前图片或视频资源的限流只暂停该任务，其他任务可继续。等待范围、原因和下次恢复时间会保留并展示，手动更新仍可入队但不能绕过冷却；普通媒体429警告文本不会误报账号限流。没有内容或权限受限的任务需要按X页面实际状态判断，关注并不保证可下载。
-4. **浏览和整理**：下载任务开始后逐步出现在归档里。计划页可调整频率、暂停、立即更新和星标；下载页可查看进度、取消或重试。
-
-Cookie 仅在服务器使用，不放进脚本，也不会由设置接口回显。**数据卷和数据库备份包含登录信息，请作为私有文件保管。** 网站密码与脚本连接密码分别设置。
-
-## 安装 ScriptCat 脚本
-
-先在浏览器中安装并启用 ScriptCat（脚本猫），再打开归档网站的 **设置 → 连接与扩展**：
-
-1. 设置自己的连接密码，至少 8 字符；多台浏览器可使用同一个密码。
-2. 点击页面里的脚本安装入口，在脚本猫中确认安装；也可在归档网站根地址后加 `/integrations/xarchive.user.js` 访问脚本。
-3. 刷新 X 页面，打开拾存浮窗的「连接设置」：内网填写 `http://NAS内网IP:8787`，外网填写归档网站的 HTTPS 根地址；都需填写原连接密码，再点击「验证并保存」。显示「已连接」后即可下载或添加订阅。
-
-当前脚本为 **1.4.10**，新连接默认季度；旧默认周期迁移仅运行一次，之后自行选择的周期会保留。HTTP 仅允许 RFC1918 私有 IPv4：`10.0.0.0/8`、`172.16.0.0/12`、`192.168.0.0/16`，以及本机环回 `localhost`、`127.0.0.1`、`[::1]`。公网 IP 和其他域名仍须使用 HTTPS；脚本不解析域名来判断内网，也不允许仿冒私有 IP 的域名。内网 HTTP 不加密连接密码。切换内外网时，手动修改地址并填写相同的连接密码重新验证；脚本不会自动发现或切换入口。脚本不预设任何站点地址，也不含自动更新链接；更新时从归档网站「连接与扩展」重新安装当前版本。
-
-紧凑浮窗展示当前博主是否订阅、更新周期、最近成功时间和下次计划；暂停或仅一次的计划没有下次时间。状态读取失败时显示未知或错误，不推测订阅状态。点击“立即更新博主”只提交一次更新，不改变原订阅周期和计划时间；未曾抓取的博主首次更新仍按智能历史策略处理，历史范围超过 1000 条媒体帖子时须到网站下载页选择范围。
-
-点击下载后立即显示提交反馈，后台确认接收后恢复按钮，可以继续提交其他帖子。浮窗不显示下载进度或用时，也不持续查询任务；关闭或刷新 X 不影响后台下载。网络超时会提示先到网站核对，避免重复提交。订阅会立即创建首次历史任务，之后按所选周期更新；从未订阅的旧归档博主也会首次补历史，已完成或明确跳过的历史不会重新开启。实际排队、限流和下载结果在网站查看。
-
-连接会在启动和保存时向服务器实际验证，错误密码不会保存。改连接密码后，各浏览器需要重新填写；旧版独立连接仍兼容，可在旧版连接管理里撤销。脚本连接可验证、提交和跟踪任务，并只读查询指定博主的订阅及更新状态；不能读取设置、备注或私人媒体库。新装脚本没有反应时，先确认脚本猫已允许它在 X 上运行，再刷新页面。
-
-## 可选：单帖外网分享
-
-不配置时，复制原帖链接和保存文件仍可使用，独立本站分享页不可创建。
-
-配置 `XARCHIVE_SHARE_ORIGIN=https://share.example.com`，将该独立域名反向代理到归档服务，并保留原始 Host。公开入口只应允许 `GET` / `HEAD` 请求访问 `/s/…` 和 `/static/share.*`、`/static/viewer.*`；其余路径拒绝访问。应用也会按分享域名限制请求。外网管理须使用另一独立 HTTPS 地址并保留网站登录认证，不能复用分享入口放开管理路径。
-
-分享只公开主动选择的这一帖原文和媒体，不包含私人备注、标签和其他帖子。可在帖子菜单停止分享；接收方已经保存的副本无法收回。仓库不包含域名、隧道凭据或可直接使用的公网连接配置。
-
-## 本地开发
-
-需要 Python 3.12+。Windows PowerShell：
+In Windows PowerShell, with Python 3.12 on PATH:
 
 ```powershell
 python -m venv .venv
-.venv/Scripts/python.exe -m pip install -r requirements.txt
-./start.ps1
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m uvicorn xarchive.app:create_app --factory --host 127.0.0.1 --port 8787 --workers 1 --no-access-log --timeout-graceful-shutdown 25
 ```
 
-macOS / Linux：
+On Windows the [PowerShell launcher](start.ps1) is also available once the virtual environment is ready. Keep one worker so the scheduler is not duplicated. A local run uses `./data` by default. Set `XARCHIVE_DATA` if you want a different directory. Keep data and backups private.
 
-```sh
-python3 -m venv .venv
-.venv/bin/python -m pip install -r requirements.txt
-.venv/bin/python -m uvicorn xarchive.app:create_app --factory --host 127.0.0.1 --port 8787 --workers 1 --no-access-log
-```
+### First visit
 
-本地默认数据目录为 `./data`，与其他机器的数据独立。`XARCHIVE_DATA` 可修改根目录。**保持单进程 `--workers 1`**，避免重复启动计划调度器。
+Open `http://127.0.0.1:8787` and set a website password of at least eight characters. The health endpoint is `http://127.0.0.1:8787/health`. After signing in, add an X post or author link. To run downloads that require an X session, set its Cookie on the website only. Do not add it to Compose, source control, or the userscript.
 
-## 备份、升级和旧库接入
+## ScriptCat companion
 
-- **备份**：停止服务后备份整个 `config` 与 `downloads`，使用命名卷时备份整个卷。程序可重新构建，数据库、Cookie、订阅、收藏和媒体需要自己保存。
-- **升级**：先备份数据与 Compose，切换目标版本并拉取镜像，继续挂载原数据。已有安装的路径、权限和其他服务配置不要直接被示例覆盖。
-- **恢复**：停止服务，恢复对应备份再启动。仅回退程序时尽量保留当前数据；跨版本数据库兼容性需要核对，不能用旧库覆盖升级后新下载的记录。
-- **旧库接入**：提供 `python -m xarchive.migrate --help`。先备份新旧数据库与订阅，停止新版服务，再执行一次性导入；迁移工具索引旧媒体、复制去重记录和导入订阅，不搬走原文件。旧媒体需持续以只读方式挂载，并设置 `XARCHIVE_LEGACY_MEDIA`；模板已给出注释位置。它只面向旧 x-subscription 数据格式，不自动同步两套系统，也不会停掉旧容器。
+1. Install ScriptCat in the browser you use for X. In your archive, open **Settings → Connection & extensions** (`设置 → 连接与扩展`) and set a separate connection password of at least eight characters. Do not reuse your website password.
+2. Use the **Install / update ScriptCat script** link (`安装 / 更新脚本猫脚本`) on that settings page, or open `/integrations/xarchive.user.js` on your own archive origin. Confirm the install in ScriptCat. The bundled script is version **1.5.0**.
+3. Refresh X. In the XArchive panel, open **Connection settings**, enter your archive's base URL and connection password, and choose **Verify and save**. Use trusted HTTPS for an archive reached over the network. HTTP traffic is not encrypted.
 
-## 项目结构与检查
-
-```text
-xarchive/
-├── app.py / store.py       # API、认证、数据及持久队列
-├── worker.py / engine.py   # 计划调度与 gallery-dl
-├── gallery_runner.py       # JSON 原子保存适配
-├── library.py / migrate.py # 归档索引与旧库导入
-├── avatars.py / sharing.py # 头像缓存和单帖分享
-├── static/                # 网站与媒体查看器
-└── integration/           # ScriptCat 脚本
-tests/                     # 自动检查
-```
-
-当前发布流程先运行全部 Python 检查及两组 JavaScript 场景，再分别启动 amd64 / arm64 容器，检查非 root 运行、首次设置密码、认证和重启后配置保留；全部通过后才发布镜像和附件。ARM64 在 QEMU 模拟环境验证，不代表每款 NAS 实机验证。
-
-v1.0.7 已通过 **121 项 Python 自动检查**及两组 JavaScript 场景，覆盖 300 条首次抓取分界、1000/1001 条历史确认、帖子去重计数、限流等待范围与恢复时间、分页断点、部分保存失败恢复、确认权限和既有任务/调度功能。未连接真实 X、未做长期运行或跨日验收；媒体接口结束只表示本轮可访问列表结束。
-
-安装 `requirements-dev.txt` 后运行：
-
-```powershell
-.venv/Scripts/python.exe -m unittest discover -s tests -v
-node --check xarchive/static/app.js
-node --check xarchive/integration/xarchive.user.js
-node tests/test_task_layout.mjs
-node tests/test_scriptcat_feedback.mjs
-```
-
-v1.0.5 已通过 **63 项 Python 自动检查**和两组 JavaScript 场景，新增全筛选批量操作、取消/重试竞态、日历周期、季度迁移幂等、暂停保留、日期均衡及自动更新窗口与间隔检查。隔离网页实测跨页处理64项任务无确认，保留归档；NAS副本演练407订阅分散到91天、每天4–5条且两项暂停保留。v1.0.3的41项基础检查和v1.0.4私有IPv4/HTTPS边界检查继续保留，覆盖队列恢复、限流回队、写库重试、原子保存、权限、代理与连接密码、正文上限、导入及分享。此前已在真实 X / ScriptCat / NAS 链路验证新图帖、新视频帖落盘及网页播放，重复更新没有新增媒体文件。历史实测不保证所有账号、帖子与平台状态，本版未重测长期追更或长视频。
-
-**本次审计边界**：历史与增量水位修复防止后续同类漏收；旧版本已写高的水位和此前漏帖不会自动回退或补抓。旧媒体挂载点仍存在但底层卷脱挂时，无法可靠区分缺失文件，修复下载前应确认旧卷在线。保管好 config 目录权限；脚本连接密码不要复用网站管理密码，宿主页脚本不是可信的凭据输入隔离环境。
-
-**已知边界**：X 限流、登录状态、账号权限和搜索返回范围会影响完整性；不保证下载不可见或已删除内容。当前不采集评论、转帖、引用帖和文章；大仓库仍按博主扫描索引。手机仅做模拟尺寸检查；长期自动计划、长视频及 Chrome 中用户自设新密码的完整真实下载链路未全面验证。HTTPS 入口需要单独配置并验证，本次升级不会自动加密原有 HTTP 管理连接。
-
-本项目用于保存自己有权访问的内容。发布包不包含运行数据库、Cookie、下载媒体、本机工作记录或旧项目 Git 历史。
+The script submits work and can check the selected author's subscription status. It does not receive the X Cookie or management access to the private library. Follow actual download progress in the web queue. Use XArchive only for content you have permission to archive.

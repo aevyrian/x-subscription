@@ -396,7 +396,14 @@ class Engine:
                 reader.join(timeout=5)
             if process and process.stdout:
                 process.stdout.close()
-            config_guard.check(filename).unlink(missing_ok=True)
+            snapshot = config_guard.check(filename)
+            try:
+                snapshot.unlink(missing_ok=True)
+            except OSError:
+                if outcome.get('type') not in ('rate_limit', 'auth_failure'):
+                    raise
+                # Preserve the observed rejection and let the existing index reconciliation run.
+                log.error('Task snapshot cleanup failed after an upstream rejection; task=%s', task['id'])
             index_failed = False
             try:
                 # Also reconcile partial saves and in-place changes that do not touch the directory.

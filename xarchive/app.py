@@ -1,6 +1,7 @@
 import base64
 import hashlib
 import hmac
+import json
 import math
 import os
 import re
@@ -9,7 +10,7 @@ import sqlite3
 import threading
 import time
 from typing import Literal
-from contextlib import asynccontextmanager
+from contextlib import ExitStack, asynccontextmanager
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
@@ -17,7 +18,7 @@ from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request, 
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator, model_validator
 
-from .store import Store, public_task, target, task_lane
+from .store import RETRY_BLOCKED_SELECT, Store, public_task, target, task_lane
 from .worker import Worker
 from .sharing import register_sharing, share_origin, public_request_allowed
 from .accounts import AccountPool, register_account_routes
@@ -25,13 +26,34 @@ from .backups import BackupService, register_backup_routes
 from .http_cache import SelectiveGZipMiddleware, cached_bytes_response, cached_file_response
 from .media_assets import MediaAssetService, ThumbBusyError
 from .media_maintenance import MaintenanceService, register_maintenance_routes
+from .library_health import LibraryHealthService, _read_snapshot, register_library_health_routes
 from .ai_bridge import AnalysisBridge, AnalysisError
 from .exports import ExportError, ExportManager
 from .redesign_api import register_redesign_routes
-from .task_contracts import BulkSnapshotConflict, TaskBulkCoordinator
+from .task_contracts import BulkSnapshotConflict, TaskBulkCoordinator, queue_projection
 from .video_feed import list_video_feed
 
 STATIC = Path(__file__).resolve().parent / 'static'
+USERSCRIPT = STATIC.parent / 'integration' / 'xarchive.user.js'
+
+
+def _release_version(value):
+    return value if re.fullmatch(r'[0-9]+(?:\.[0-9]+){2}', value) and len(value) <= 32 else None
+
+
+def _userscript_version():
+    # Read metadata only from the same shipped file the install route serves.
+    try:
+        with USERSCRIPT.open('rb') as script:
+            header = script.read(4096)
+    except OSError:
+        return None
+    _, start, body = header.partition(b'// ==UserScript==')
+    metadata, end, _ = body.partition(b'// ==/UserScript==')
+    if not (start and end):
+        return None
+    match = re.search(r'^//[ \t]+@version[ \t]+(\S+)[ \t]*\r?$', metadata.decode('utf-8', errors='replace'), re.M)
+    return _release_version(match[1]) if match else None
 
 
 def digest(value):
@@ -85,6 +107,7 @@ class Intake(Body):
     url: str = Field(min_length=1, max_length=2048)
     mode: str = Field(default='subscribe', pattern='^(download|update|blogger|subscribe|once)$')
     schedule: Schedule = 'quarterly'
+    on_duplicate: Literal['reuse', 'recheck'] | None = None
     # Older installed widgets send these fields; the smart policy controls scope.
     limit: int = Field(default=0, ge=0, le=10000)
     interval_minutes: int | None = None
@@ -178,6 +201,8 @@ class PostEdit(Body):
 
 
 def create_app(data_dir=None, run_worker=True, runner=None):
+    site_version = _release_version(os.environ.get('XARCHIVE_VERSION', ''))
+    scriptcat_version = _userscript_version()
     store = Store(data_dir or os.environ.get('XARCHIVE_DATA', 'data'))
     from . import engine
     from .engine import Engine, parse_cookies
@@ -200,6 +225,7 @@ def create_app(data_dir=None, run_worker=True, runner=None):
 
     maintenance_service = MaintenanceService(store, submit_repair=submit_repair,
                                              scope_guard=worker.hold_download_claims, scoped=True)
+    library_health = LibraryHealthService(store)
     login_lock = threading.Lock()
     failures = {}
     connection_lock = threading.Lock()
@@ -232,6 +258,7 @@ def create_app(data_dir=None, run_worker=True, runner=None):
     app.state.store, app.state.worker = store, worker
     app.state.media_assets, app.state.account_pool = media_assets, account_pool
     app.state.backup_service, app.state.maintenance_service = backup_service, maintenance_service
+    app.state.library_health = library_health
     app.state.task_bulk, app.state.export_manager, app.state.analysis_bridge = task_bulk, export_manager, analysis_bridge
     app.add_middleware(SelectiveGZipMiddleware, compress_index=False)
 
@@ -288,7 +315,7 @@ def create_app(data_dir=None, run_worker=True, runner=None):
             response.headers['X-Robots-Tag'] = 'noindex, nofollow, noarchive'
         return response
 
-    def identity(request: Request):
+    def read_identity(request, query):
         header = request.headers.get('authorization', '')
         if header.startswith('Bearer '):
             token = header[7:]
@@ -301,10 +328,11 @@ def create_app(data_dir=None, run_worker=True, runner=None):
                 except (ValueError, UnicodeError):
                     raise HTTPException(401, '连接密码格式不正确，请重新填写')
             if len(token) <= 256:
-                rows = store.query('SELECT id FROM clients WHERE digest=?', (digest(token),))
+                rows = query('SELECT id FROM clients WHERE digest=?', (digest(token),))
                 if rows:
                     return 'scriptcat:' + rows[0]['id']
-                value = store.setting('connection_password')
+                rows = query('SELECT value FROM settings WHERE key=?', ('connection_password',))
+                value = json.loads(rows[0]['value']) if rows else None
                 if value and len(token) >= 8:
                     address = request.client.host if request.client else ''
                     with connection_lock:
@@ -319,14 +347,37 @@ def create_app(data_dir=None, run_worker=True, runner=None):
             # An invalid explicit password must not fall back to a browser's login cookie.
             raise HTTPException(401, '连接密码不正确或已更改，请重新填写')
         session = request.cookies.get('session', '')
-        if session and len(session) <= 256 and store.query('SELECT 1 FROM sessions WHERE digest=? AND expires>?', (digest(session), time.time())):
+        if session and len(session) <= 256 and query('SELECT 1 FROM sessions WHERE digest=? AND expires>?',
+                                                     (digest(session), time.time())):
             return 'website'
         raise HTTPException(401, '请先登录或填写连接凭据')
 
-    def admin(who=Depends(identity)):
+    def identity(request: Request):
+        return read_identity(request, store.query)
+
+    def require_website(who):
         if who != 'website':
             raise HTTPException(403, '此操作需要网站登录')
         return who
+
+    def admin(who=Depends(identity)):
+        return require_website(who)
+
+    def library_health_admin(request: Request):
+        # A writable auth connection can checkpoint an abandoned WAL before the scan even starts.
+        db = None
+        try:
+            with ExitStack() as stack:
+                def query(sql, args):
+                    nonlocal db
+                    if db is None:
+                        db = stack.enter_context(_read_snapshot(store.path))
+                        db.row_factory = sqlite3.Row
+                    return db.execute(sql, args).fetchall()
+
+                return require_website(read_identity(request, query))
+        except sqlite3.Error:
+            raise HTTPException(503, '暂时无法验证登录，请稍后重试') from None
 
     def session(response, request):
         value = secrets.token_urlsafe(32)
@@ -417,6 +468,7 @@ def create_app(data_dir=None, run_worker=True, runner=None):
     @app.post('/api/v1/tasks')
     def submit(body: Intake, who=Depends(identity)):
         parsed = target(body.url)
+        outcome = None
         if body.mode in ('subscribe', 'once') and not parsed['post_id']:
             task, duplicate = store.subscribe(body.url, 'once' if body.mode == 'once' else body.schedule)
         elif body.mode == 'blogger':
@@ -425,17 +477,31 @@ def create_app(data_dir=None, run_worker=True, runner=None):
                 store.add_blogger(parsed['user'], db)
             return {'user': parsed['user'], 'archive_path': '/?user=' + parsed['user']}
         else:
-            task, duplicate = store.submit(body.url, source='update' if body.mode == 'update' else who)
-        worker.wake(task_lane(task))
-        return {'task': public_task(task), 'duplicate': duplicate, 'archive_path': archive_path(task)}
+            source = 'update' if body.mode == 'update' else who
+            if who == 'website' and parsed['post_id'] and body.on_duplicate:
+                task, duplicate, outcome = store.submit_website_post(
+                    parsed, source, recheck=body.on_duplicate == 'recheck')
+            else:
+                task, duplicate = store.submit(body.url, source=source)
+        if task is not None and (not outcome or outcome['kind'] == 'pending'):
+            worker.wake(task_lane(task))
+        result = {'task': public_task(task) if task is not None else None, 'duplicate': duplicate,
+                  'archive_path': archive_path(task) if task is not None else '/?post=' + parsed['post_id']}
+        if outcome:
+            result['outcome'] = outcome
+        return result
 
     def archive_path(task):
         return '/?post=' + task['post_id'] if task['post_id'] else '/?user=' + task['user']
 
+    def queue_projector():
+        snapshot = worker.claim_snapshot()
+        return lambda db: queue_projection(db, account_pool, snapshot, time.time())
+
     @app.get('/api/v1/tasks')
     def tasks(limit: int = 100, offset: int = 0, filter: TaskFilter = 'all',
               q: str = Query(default='', max_length=200), _=Depends(admin)):
-        result = store.list_tasks(filter, q, max(1, min(limit, 200)), max(0, offset))
+        result = store.list_tasks(filter, q, max(1, min(limit, 200)), max(0, offset), project=queue_projector())
         result['cooldown_until'] = cooldown_until(legacy=result['cooldown_until'])
         return result
 
@@ -458,16 +524,20 @@ def create_app(data_dir=None, run_worker=True, runner=None):
 
     @app.get('/api/v1/tasks/overview')
     def tasks_overview(limit: int = Query(12, ge=1, le=50), _=Depends(admin)):
-        result = store.task_overview(limit)
+        result = store.task_overview(limit, project=queue_projector())
         result['cooldown_until'] = cooldown_until(legacy=result['cooldown_until'])
         return result
 
     @app.get('/api/v1/tasks/{identifier}')
-    def task_detail(identifier: str, _=Depends(identity)):
-        rows = store.query('SELECT * FROM tasks WHERE id=?', (identifier,))
-        if not rows:
-            raise HTTPException(404, '任务不存在')
-        return {'task': public_task(rows[0]), 'archive_path': archive_path(rows[0])}
+    def task_detail(identifier: str, who=Depends(identity)):
+        project = queue_projector() if who == 'website' else None
+        with store.connect() as db:
+            db.execute('BEGIN')
+            task = db.execute(f'SELECT t.*,{RETRY_BLOCKED_SELECT} FROM tasks t WHERE t.id=?',
+                              (identifier,)).fetchone()
+            if task is None:
+                raise HTTPException(404, '任务不存在')
+            return {'task': project(db)(task) if project else public_task(task), 'archive_path': archive_path(task)}
 
     @app.post('/api/v1/tasks/{identifier}/confirm')
     def confirm_history(identifier: str, body: HistoryConfirm, _=Depends(admin)):
@@ -644,7 +714,8 @@ def create_app(data_dir=None, run_worker=True, runner=None):
                 'proxy_configured': bool(store.setting('x_proxy')),
                 'legacy_attached': bool(store.legacy),
                 'default_schedule': store.setting('default_schedule', 'quarterly'),
-                'engine_version': gallery_dl.version.__version__, 'data_dir': str(store.root)}
+                'engine_version': gallery_dl.version.__version__, 'data_dir': str(store.root),
+                'site_version': site_version, 'scriptcat_version': scriptcat_version}
 
     def apply_settings(body, *, write_schedule=True, timeout_minutes=None):
         cookies = None
@@ -902,6 +973,7 @@ def create_app(data_dir=None, run_worker=True, runner=None):
 
     register_sharing(app, store, admin, public_origin)
     register_maintenance_routes(app, maintenance_service, admin)
+    register_library_health_routes(app, library_health, library_health_admin)
     register_account_routes(app, account_pool, admin, lambda cookies, proxy: engine.probe_x_connection(cookies, proxy),
                             probe_slots=probe_slots)
     register_backup_routes(app, backup_service, admin)
@@ -924,7 +996,6 @@ def create_app(data_dir=None, run_worker=True, runner=None):
 
     @app.get('/integrations/xarchive.user.js')
     def userscript():
-        return FileResponse(Path(__file__).resolve().parent / 'integration' / 'xarchive.user.js',
-                            media_type='application/javascript')
+        return FileResponse(USERSCRIPT, media_type='application/javascript')
 
     return app
