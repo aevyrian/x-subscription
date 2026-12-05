@@ -44,7 +44,7 @@ test('关于使用设置返回的双版本，介绍和变更可读，不发额�
   assert.match(html, /12\.34\.56/);
   assert.match(html, /7\.8\.9/);
   assert.match(html, /本站可安装/);
-  for (const text of ['XA-1', 'XA-2', 'XA-3', 'XA-4', '冷却', '鉴权', '索引', '本地媒体', '批量', '工作台']) {
+  for (const text of ['XA-1', 'XA-2', 'XA-3', 'XA-4', 'XA-5', '冷却', '鉴权', '索引', '本地媒体', '批量', '工作台']) {
     assert.ok(html.includes(text), text);
   }
   assert.doesNotMatch(html, /do-not-render|\s(?:style|on\w+)=|<script\b/);

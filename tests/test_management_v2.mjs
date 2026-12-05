@@ -418,7 +418,7 @@ test('资料库承接四项全库统计，展示新旧媒体比例与前二十�
       post_count: 9, media_count: 4, media_bytes: 2048, legacy_bytes: 1024 })) }));
   m.run("state={view:'settings',section:'about'}");
   const page = await m.run('renderSettings()');
-  assert.match(page, /data-settings="storage" aria-current="page">存储与巡检/);
+  assert.match(page, /data-settings="storage" aria-current="page"><span class="settings-category">[^]*?存储与巡检/);
   assert.match(page, /全库统计[\s\S]*management-storage[\s\S]*下载引擎[\s\S]*备份/);
   const loading = m.run('bindSettings()');
   assert.match(m.node('management-storage').innerHTML, /正在读取/);

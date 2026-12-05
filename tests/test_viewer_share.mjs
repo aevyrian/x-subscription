@@ -450,7 +450,8 @@ test('分享页不把异常作者或其他路径的附件变成链接', async ()
 
 test('分享页四项静态资源已换版本，保留禁止索引和外链 CSP 约束', () => {
   for (const file of ['viewer.js', 'viewer.css', 'share.js', 'share.css']) {
-    assert.ok(shareHtml.includes('"/static/' + file + '?v=20261129v2"'), file);
+    const version = file === 'share.css' ? '20261205-xa5' : '20261129v2';
+    assert.ok(shareHtml.includes('"/static/' + file + '?v=' + version + '"'), file);
   }
   assert.match(shareHtml, /name="robots" content="noindex,nofollow"/);
   assert.doesNotMatch(shareHtml, /\s(?:style|on\w+)=|<(?:script|style)>/i);

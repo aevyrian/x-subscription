@@ -770,3 +770,67 @@
 .library-health-details ol { padding-inline-start: 1.45rem; }
 .library-health-dialog [data-library-health-message] { margin-top: 8px; }
 .library-health-dialog textarea { width: 100%; }
+
+
+/* Inset settings groups share the same navigation/list rhythm on both layouts. */
+.settings-view .settings-layout {
+  grid-template-columns: minmax(168px, 216px) minmax(0, 1fr);
+  align-items: start;
+  gap: 16px;
+  padding: 16px var(--x-gutter) 24px;
+  background: var(--canvas);
+  min-block-size: calc(100dvh - 76px);
+}
+.settings-layout :is(.settings-search,.settings-panel,.settings-nav) { min-inline-size: 0; border-radius: 12px; }
+.settings-layout .settings-search { padding: 0; border: 0; background: transparent; }
+.settings-search label { margin-block-end: 8px; font-size: 13px; }
+.settings-search input { background: var(--surface); }
+.settings-layout .settings-nav { gap: 0; padding: 0; background: var(--surface); border: 1px solid var(--line); }
+.settings-layout .settings-nav button {
+  position: relative;
+  min-block-size: 48px;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  border: 0;
+  border-radius: 0;
+  color: var(--ink);
+  font-weight: 560;
+}
+.settings-nav button:first-child { border-radius: 11px 11px 0 0; }
+.settings-nav button:last-child { border-radius: 0 0 11px 11px; }
+.settings-nav button + button::before {
+  content: "";
+  position: absolute;
+  inset: 0 12px auto 42px;
+  block-size: 1px;
+  background: var(--line);
+}
+.settings-layout .settings-nav button:focus-visible { outline-offset: -3px; z-index: 1; }
+.settings-layout .settings-nav [aria-current="page"] { color: var(--accent); background: var(--selected-bg); font-weight: 690; }
+.settings-category { display: inline-flex; align-items: center; gap: 12px; min-inline-size: 0; }
+.settings-category > .icon { inline-size: 18px; block-size: 18px; }
+.settings-nav button > .icon { inline-size: 14px; block-size: 14px; color: var(--muted); }
+.settings-layout .settings-panel { background: var(--surface); border: 1px solid var(--line); }
+.settings-layout .settings-panel :is(button,select,summary,.install-script) { min-block-size: 44px; }
+.settings-heading { padding: 16px var(--x-gutter); }
+.settings-heading h2 { font-size: 20px; line-height: 26px; }
+.settings-panel .settings-body { padding-block: 16px; }
+#settings-appearance-form { justify-items: stretch; gap: 16px; }
+.settings-preference-group { min-inline-size: 0; margin: 0; padding: 0 12px 4px; background: var(--soft); border: 0; border-radius: 12px; }
+.settings-preference-group legend { padding: 0 4px; color: var(--ink); font-weight: 680; }
+.settings-preference-row { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); place-items: center stretch; gap: 8px; padding: 8px 0; }
+.settings-preference-row + .settings-preference-row { border-block-start: 1px solid var(--line); }
+.settings-preference-group .field-help { margin: 0 0 8px; }
+@media (width < 768px) {
+  .settings-view .settings-layout {
+    padding: 16px var(--x-gutter) 24px;
+    min-block-size: calc(100dvh - 64px - var(--x-bottom-height) - 12px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  }
+  .settings-layout .settings-search { margin-block-end: 16px; }
+  .settings-view .settings-layout .settings-nav button { min-block-size: 52px; padding-inline: 16px; }
+  .settings-layout[data-settings-detail="false"] .settings-nav [aria-current="page"]:not(:hover) {
+    color: var(--ink); background: transparent; font-weight: 560;
+  }
+  .settings-layout .settings-back { color: var(--accent); margin: 4px 8px 0; }
+}

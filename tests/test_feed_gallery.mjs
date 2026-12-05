@@ -11,7 +11,7 @@ for (const [attribute, files] of [
 ]) {
   const matched = [...index.matchAll(new RegExp(attribute + '="/static/([^"?]+)\\?v=\\d{8}(?:v|-x)\\d+"([^>]*)>', 'g'))];
   assert.deepEqual(matched.map(match => match[1]), files);
-  assert.ok(matched.every(match => match[0].includes('?v=20261205-x17"')));
+  assert.ok(matched.every(match => match[0].includes('?v=20261205-x18"')));
   if (attribute === 'src') assert.ok(matched.every(match => /\bdefer\b/.test(match[2])));
 }
 assert.equal((index.match(/<header id="view-header" class="masthead">/g) || []).length, 1);
@@ -456,7 +456,7 @@ const palette = selector => Object.fromEntries([...selector.matchAll(/(--[\w-]+)
 const css = staticFile('style.css');
 const feedCss = staticFile('feed.css');
 const themeCss = staticFile('x-theme.css');
-assert.match(themeCss, /grid-template-columns:\s*var\(--x-rail-track\)\s+minmax\(0,\s*700px\)\s+minmax\(0,\s*1fr\)/);
+assert.match(themeCss, /grid-template-columns:\s*var\(--x-rail-track\)\s+minmax\(0,\s*1fr\)/);
 assert.doesNotMatch(css, /\.archive-view[^{}]*\.workspace\s*\{/);
 assert.match(feedCss, /\.feed-list\s*\{[^}]*width:\s*min\(760px,\s*100%\)[^}]*margin-inline:\s*auto/);
 for (const selector of [/\.feed-gallery\.layout-1/, /\.layout-1 \.feed-tile/]) {
@@ -478,15 +478,18 @@ assert.deepEqual([390, 820, 1440, 1680, 1920, 3840].map(width => Number(columns.
 const light = palette(themeCss.match(/:root, :root\[data-theme="light"\]\s*\{([^}]+)\}/)[1]);
 const systemDark = palette(themeCss.match(/@media\s*\(prefers-color-scheme:\s*dark\)\s*\{\s*:root:not\(\[data-theme="light"\]\)\s*\{([^}]+)\}/)?.[1] || '');
 const manualDark = palette(themeCss.match(/:root\[data-theme="dark"\][^{]*\{([^}]+)\}/)?.[1] || '');
-for (const color of ['bg', 'text', 'soft', 'muted', 'line', 'edge', 'hover', 'link', 'green', 'red', 'amber', 'glass', 'veil']) {
+for (const color of ['bg', 'canvas', 'text', 'soft', 'muted', 'line', 'edge', 'hover', 'link', 'on-accent', 'selected', 'green', 'red', 'amber', 'glass', 'veil']) {
   const token = '--x-' + color;
   assert.ok(light[token] && !light[token].includes('light-dark('), token);
   assert.ok(manualDark[token] && manualDark[token] !== light[token], token);
   assert.equal(systemDark[token], manualDark[token], token);
 }
-assert.match(themeCss, /--canvas:\s*var\(--x-bg\)/);
+assert.match(themeCss, /--canvas:\s*var\(--x-canvas\)/);
+assert.equal(light['--x-canvas'],'#f5f5f7');
+assert.equal(manualDark['--x-canvas'],'#161617');
+assert.match(themeCss, /prefers-reduced-transparency: reduce/);
 assert.match(themeCss, /--accent:\s*var\(--x-link\)/);
-assert.equal(light['--x-bg'],'#fff');assert.equal(manualDark['--x-bg'],'#000');
+assert.equal(light['--x-bg'],'#fff');assert.equal(manualDark['--x-bg'],'#202022');
 for(const name of ['app.js','feed.js'])assert.doesNotMatch(staticFile(name),/\sstyle\s*=|\.style(?:\.|\[)/i);
 assert.match(themeCss, /:root\[data-theme="light"\]\s*\{\s*color-scheme:\s*light/);
 assert.match(staticFile('index.html'), /删除归档记录和本地新下载媒体[^<]*只读旧媒体文件不会被删除[^<]*取消[^<]*保留任务记录[^<]*稍后重试/);
@@ -600,7 +603,7 @@ for (const [url, tabs, title, add, bookmarks] of [
   location.search=url;
   await run('route()');
   assert.equal(node('archive-filters').hidden,!tabs,url);
-  assert.equal(node('page-head').hidden,tabs,url);
+  assert.equal(node('page-head').hidden,false,url);
   assert.equal(node('home-mobile-head').hidden,Boolean(url),url);
   assert.equal(node('assist-inner').hidden,Boolean(url),url);
   assert.equal(node('page-title').textContent,title,url);
@@ -749,4 +752,38 @@ test('博主档案保留标签，独立队列不再挤占资料正文',()=>{
   assert.match(profile,/id="profile-tab-bar" class="x-tab-bar"><nav class="profile-tabs"/);
   assert.doesNotMatch(profile,/id="profile-queue-slot"/);
   assert.match(index,/<button[^>]*data-action="all-tasks">查看全部任务<\/button>/);
+});
+
+test('移动端更多菜单保留展开状态，并在选择设置后把焦点落到设置搜索', async () => {
+  const more=node('mobile-more'), menu=node('mobile-nav-menu');
+  run("api=async path=>path==='/settings'?{}:{items:[]}");
+  more.onclick();
+  assert.equal(menu.open,true);
+  assert.equal(more.attrs['aria-expanded'],'true');
+  menu.close();
+  menu.onclose();
+  assert.equal(more.attrs['aria-expanded'],'false');
+  more.onclick();
+  const option={dataset:{nav:'settings'},closest:selector=>selector==='#mobile-nav-menu'?menu:null};
+  await click({target:{closest:selector=>selector==='[data-nav]'?option:null}});
+  assert.equal(menu.open,false);
+  assert.equal(new URLSearchParams(location.search).get('view'),'settings');
+  assert.equal(ctx.document.activeElement,node('settings-search'));
+});
+
+test('新主题在浅深表面上保持正文、强调色和主要操作的可读对比度', () => {
+  const luminance=hex=>{
+    const six=hex.slice(1).padEnd(6,'0');
+    const rgb=(hex.length===4?[...hex.slice(1)].map(c=>c+c):six.match(/../g)).map(c=>parseInt(c,16)/255);
+    return rgb.map(c=>c<=.04045?c/12.92:((c+.055)/1.055)**2.4)
+      .reduce((sum,c,index)=>sum+c*[.2126,.7152,.0722][index],0);
+  };
+  const ratio=(a,b)=>{const values=[luminance(a),luminance(b)].sort((x,y)=>x-y);return (values[1]+.05)/(values[0]+.05);};
+  for(const theme of [light,manualDark]){
+    const get=key=>theme['--x-'+key];
+    for(const [fg,bg] of [['text','canvas'],['muted','bg'],['muted','canvas'],['link','bg'],['link','selected'],['on-accent','link']]){
+      assert.ok(ratio(get(fg),get(bg))>=4.5,fg+' on '+bg);
+    }
+    assert.ok(ratio(get('edge'),get('bg'))>=3,'input outline');
+  }
 });

@@ -686,7 +686,7 @@ document.addEventListener('change',event=>{
   return refreshManagementFilters(view,control);
 });
 function settingsHeading(title,description,focusId){
-  const target=focusId?` id="${esc(focusId)}" tabindex="-1"`:'';
+  const target=(focusId?` id="${esc(focusId)}"`:'')+' tabindex="-1"';
   return `<header class="settings-heading"><h2${target}>${title}</h2>${description?`<p>${description}</p>`:''}</header>`;
 }
 function settingStatus(configured,ready,missing){
@@ -1231,7 +1231,7 @@ const managementSettingsFields={
   ai:[['export-template','默认导出模板','template 档案 Markdown JSONL 格式 zip'],['export-token-budget','每卷 Token 预算','token 分卷 上下文 预留 32K'],['analysis-connections','分析端口','Webhook OpenAI API 密钥 模型 endpoint 测试连接 连接管理']],
   scriptcat:[['server-origin','安装脚本与站点地址','ScriptCat 脚本猫 安装 更新 地址 内网 公网'],['connection-password','ScriptCat 连接密码','password 密码 修改 清空 验证'],['scriptcat-clients','旧客户端令牌','token 客户端 撤销 连接']],
   storage:[['management-library-stats','资料库统计','library 归档 帖子 博主 计划'],['management-storage','媒体空间与排行','storage 体积 容量 硬盘 Top 20'],['storage-legacy','新旧媒体卷','legacy 挂载 只读 下载卷'],['management-maintenance','媒体巡检、修复与去重','scan 巡检 快速 深度 零字节 坏文件 修复 去重 重复 硬链接 资料库健康 只读巡检 缺失引用 未索引 孤儿'],['management-backups','SQLite 数据库热备','backup 快照 数据库 备份 热备 下载 删除']],
-  appearance:[['settings-theme','外观主题','theme 深色 暗色 纯黑 浅色 跟随系统 深浅 系统 light dark'],['settings-feed-layout','默认阅读布局','layout 归档 动态 列表 网格 图片墙'],['settings-feed-loading','加载方式','pagination 分页 续加载 无限滚动']],
+  appearance:[['settings-theme','外观主题','theme 深色 暗色 浅色 跟随系统 深浅 系统 light dark'],['settings-feed-layout','默认阅读布局','layout 归档 动态 列表 网格 图片墙'],['settings-feed-loading','加载方式','pagination 分页 续加载 无限滚动']],
   'product-info':[['settings-current-version','当前版本','关于 拾存 网站版本 站点版本 脚本版本 version'],['settings-version-intro','版本介绍','功能介绍 拾存简介'],['settings-release-notes','版本更新','更新记录 更新日志 发行说明 changelog']],
 };
 const managementSettingsIndex=Object.freeze(Object.entries(managementSettingsFields).flatMap(([group,entries])=>entries.map(([field,label,keywords])=>Object.freeze({group,field,label,keywords}))));
@@ -1262,7 +1262,7 @@ function managementSettingsResults(query){
 }
 function managementLocal(key){try{return localStorage.getItem(key);}catch{return null;}}
 function managementSaveLocal(key,value){try{localStorage.setItem(key,value);return true;}catch{return false;}}
-const managementThemes={system:'跟随系统',light:'浅色 X 原味',dark:'纯黑 X 深色'};
+const managementThemes={system:'跟随系统',light:'浅色',dark:'深色'};
 function managementTheme(){
   const saved=managementLocal('xarchive_theme');
   return Object.hasOwn(managementThemes,saved)?saved:document.documentElement?.dataset?.theme||'system';
@@ -1272,10 +1272,14 @@ function managementAppearanceSettings(){
   const layout=managementLocal('shicun.feedView'),loading=managementLocal('shicun.feedLoadMode');
   return settingsHeading('界面与阅读','偏好只影响本浏览器，不会更改归档或订阅。')+`
     <div class="settings-body"><form id="settings-appearance-form">
-      <label for="settings-theme">外观主题</label><select id="settings-theme">${managementSelectOptions(managementThemes,managementTheme())}</select>
-      <p class="field-help">切换主题立即生效。</p>
-      <label for="settings-feed-layout">默认阅读布局</label><select id="settings-feed-layout">${managementSelectOptions({stream:'动态列表',gallery:'图片网格'},layout==='gallery'?'gallery':'stream')}</select>
-      <label for="settings-feed-loading">加载方式</label><select id="settings-feed-loading">${managementSelectOptions({infinite:'自动继续加载',pages:'手动分页'},loading==='pages'?'pages':'infinite')}</select>
+      <fieldset class="settings-preference-group"><legend>外观</legend>
+        <div class="settings-preference-row"><label for="settings-theme">外观主题</label><select id="settings-theme" aria-describedby="settings-theme-help">${managementSelectOptions(managementThemes,managementTheme())}</select></div>
+        <p id="settings-theme-help" class="field-help">切换主题立即生效。</p>
+      </fieldset>
+      <fieldset class="settings-preference-group"><legend>阅读</legend>
+        <div class="settings-preference-row"><label for="settings-feed-layout">默认阅读布局</label><select id="settings-feed-layout">${managementSelectOptions({stream:'动态列表',gallery:'图片网格'},layout==='gallery'?'gallery':'stream')}</select></div>
+        <div class="settings-preference-row"><label for="settings-feed-loading">加载方式</label><select id="settings-feed-loading">${managementSelectOptions({infinite:'自动继续加载',pages:'手动分页'},loading==='pages'?'pages':'infinite')}</select></div>
+      </fieldset>
       <div class="settings-save"><button class="primary" type="submit">保存阅读偏好</button></div><p id="appearance-feedback" class="field-help" role="status"></p>
     </form></div>`;
 }
@@ -1299,6 +1303,7 @@ function managementAboutSettings(){
           <li><strong>XA-2</strong> 删除临时状态快照失败时，保留原有冷却和鉴权状态。</li>
           <li><strong>XA-3</strong> 对齐重试行为，并用索引加快大库查询。</li>
           <li><strong>XA-4</strong> 设置新增「关于」，集中查看版本和更新说明。</li>
+          <li><strong>XA-5</strong> 统一桌面与移动端的外观，重排设置分组，改善键盘焦点和移动导航。</li>
         </ul>
       </section>
     </div>`;
@@ -1345,7 +1350,8 @@ async function renderSettings(sequence=renderSequence,signal){
   const panels={accounts:accountSettings,capture:downloadSettings,schedule:managementScheduleSettings,ai:managementAiSettings,
     scriptcat:()=>connectionSettings(clients?.items||[]),storage:storageSettings,appearance:managementAppearanceSettings,
     'product-info':managementAboutSettings};
-  const nav=Object.entries(managementSettingsGroups).map(([key,title])=>`<button type="button" data-settings="${key}" aria-current="${section===key?'page':'false'}">${title}${icon('chevron')}</button>`).join('');
+  const glyphs={accounts:'users',capture:'download',schedule:'calendar',ai:'sparkle',scriptcat:'code',storage:'collection',appearance:'monitor','product-info':'info'};
+  const nav=Object.entries(managementSettingsGroups).map(([key,title])=>`<button type="button" data-settings="${key}" aria-current="${section===key?'page':'false'}"><span class="settings-category">${icon(glyphs[key])}<span>${title}</span></span>${icon('chevron')}</button>`).join('');
   return `<div id="settings-layout" class="settings-layout settings-split" data-settings-detail="${detail}" data-setting-target="${esc(field)}">
     <div class="settings-search"><label for="settings-search">搜索设置</label><input type="search" id="settings-search" maxlength="100" value="${esc(query)}" placeholder="例如 Cookie、代理或热备" aria-controls="settings-results">
     <div class="settings-results" id="settings-results" role="region" aria-label="设置搜索结果" aria-live="polite"${query.trim()?'':' hidden'}>${managementSettingsResults(query)}</div></div>
@@ -1377,7 +1383,10 @@ function bindManagementSettingsSearch(section){
     if(button)openSettings({group:button.dataset.settingGroup,query:input.value,field:button.dataset.settingField});
   };
   input.onkeydown=event=>{if(event.key==='Enter'){event.preventDefault();results.querySelector('[data-setting-field]')?.click();}};
-  back.onclick=()=>navigate('settings');
+  back.onclick=async()=>{
+    if(!await navigate('settings'))return;
+    document.querySelector(`.settings-nav [data-settings="${section}"]`)?.focus({preventScroll:true});
+  };
   if(!highlight(layout.dataset.settingTarget,true)&&section==='product-info')$('settings-about-heading')?.focus({preventScroll:true});
 }
 function bindSettings(){
