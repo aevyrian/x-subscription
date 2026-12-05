@@ -117,7 +117,7 @@ function fixture({ stats, tasks, api, refreshArchive, mobile = true, rail = fals
   }
   const viewport = events({ matches: mobile });
   const window = events({ location: { search: '' }, matchMedia(query) {
-    assert.equal(query, '(width < 768px)');
+    assert.equal(query, '(width <= 768px)');
     return viewport;
   } });
   const calls = [], statsSeen = [], taskChanges = [], opened = [], timers = new Map();
@@ -680,7 +680,7 @@ test('CSS 将浮层贴在左栏底部，手机队列与底栏使用同一个断�
   const css = readFileSync(cssFile, 'utf8');
   assert.match(css, /\.xa-queue-root\s*\{\s*display:\s*none/);
   assert.match(css, /\.x-rail-end\s*>\s*:is\(\.xa-queue-drawer,\s*#settings-menu\)\s*\{[^}]*position:\s*fixed[^}]*inset:\s*auto\s+auto\s+max\(56px/);
-  assert.match(css, /@media\s*\(width\s*<\s*768px\)\s*\{\s*\.xa-queue-root\s*\{[^}]*--x-bottom-height[^}]*position:\s*fixed/);
+  assert.match(css, /@media\s*\(width\s*<=\s*768px\)\s*\{\s*\.xa-queue-root\s*\{[^}]*--x-bottom-height[^}]*position:\s*fixed/);
   assert.match(css, /\.xa-queue-root:has\(> \.xa-queue-drawer:not\(\[hidden\]\)\)\s*\{\s*display:\s*grid/);
 });
 

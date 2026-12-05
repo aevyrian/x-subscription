@@ -9,9 +9,11 @@ const scriptNames = Array.from(markup.matchAll(/<script\s+src="\/static\/([\w.-]
 assert.deepEqual(scriptNames, ['viewer.js','video_player.js','feed.js','profile.js','export_studio.js','management.js','queue.js','app.js']);
 assert.match(markup, /<div id="queue-anchor"[^>]*>[^]*?<button[^>]*id="rail-more"[^]*?<div id="settings-menu"[^>]*>[^]*?<button[^>]*id="queue-trigger"[^>]*data-action="open-queue"[^>]*aria-controls="xa-queue-drawer"[^>]*>[^\n]*下载队列<\/button>/);
 assert.doesNotMatch(markup.match(/<button[^>]*id="queue-trigger"[^>]*>/)?.[0] || '', /data-nav=/);
-assert.match(markup, /data-nav="tasks" aria-label="下载"[^>]*>[^\n]*<span class="x-nav-label">下载<\/span><\/button>/);
+assert.match(markup, /data-nav="tasks" aria-label="工作台"[^>]*>[^\n]*<span class="x-nav-label">工作台<\/span><\/button>/);
 assert.match(markup, /data-nav="exports" aria-label="导出"[^>]*>[^\n]*<span class="x-nav-label">导出<\/span><\/button>/);
-assert.match(markup, /<dialog id="mobile-nav-menu"[^]*?data-nav="tasks"><span[^>]*><\/span>下载<\/button>\s*<button[^>]*data-nav="exports"><span[^>]*><\/span>导出<\/button>/);
+assert.match(markup, /<nav id="mobile-nav"[^]*?data-nav="tasks"[^]*?工作台[^]*?<\/nav>/);
+assert.match(markup, /<nav id="workbench-nav"[^]*?data-nav="subscriptions"[^]*?data-nav="exports"[^]*?<\/nav>/);
+assert.match(markup, /<dialog id="mobile-nav-menu"[^]*?id="mobile-queue-trigger"[^>]*aria-controls="xa-queue-drawer"/);
 assert.doesNotMatch(markup, /\bid="(?:queue-badge|rail-task-count|mobile-task-count)"/);
 const staticVersions = Array.from(markup.matchAll(/\b(?:href|src)\s*=\s*(["'])(\/static\/[^"']+)\1/g),
   ([,,url]) => new URL(url, staticRoot).searchParams.get('v'));

@@ -722,7 +722,7 @@
   .plan-actions { grid-area: actions; }
   .plan-row select { grid-area: frequency; }
 }
-@media (width < 768px) {
+@media (width <= 768px) {
   .settings-layout { display: block; }
   .settings-layout .settings-nav { border-inline-end: 0; }
   .settings-view .settings-layout .settings-nav button { justify-content: space-between; padding: 8px 12px; }
@@ -822,7 +822,7 @@
 .settings-preference-row { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); place-items: center stretch; gap: 8px; padding: 8px 0; }
 .settings-preference-row + .settings-preference-row { border-block-start: 1px solid var(--line); }
 .settings-preference-group .field-help { margin: 0 0 8px; }
-@media (width < 768px) {
+@media (width <= 768px) {
   .settings-view .settings-layout {
     padding: 16px var(--x-gutter) 24px;
     min-block-size: calc(100dvh - 64px - var(--x-bottom-height) - 12px - env(safe-area-inset-top) - env(safe-area-inset-bottom));

@@ -364,7 +364,8 @@ function archivePageMode(restore){return state.offset>0||(restore?.infinite===un
 function feedIsBookmarks(){return isBookmarkScope()||(typeof profileIsBookmarks==='function'&&profileIsBookmarks());}
 function archiveParams(offset=state.offset){
   const params=new URLSearchParams({favorite:feedIsBookmarks()&&!state.post,limit:FEED_PAGE_SIZE,offset,seed:feedSeed,snapshot:feedSnapshot});
-  for(const [key,value] of Object.entries(filters()))if(value)params.set(key,value);
+  for(const [key,value] of Object.entries(filters()))if(value&&key!=='author')params.set(key,value);
+  if(state.author&&!state.user)params.set('user',state.author);
   if(state.view==='images'||state.view==='long_quote')params.set('view',state.view);
   if(state.view==='images')params.set('kind','image');
   if(state.view==='videos'&&state.post)params.set('kind','video');
@@ -455,6 +456,7 @@ function syncArchiveControls(){
   const chips=[
     state.q&&['q','搜索：'+state.q],
     state.kind&&['kind',({image:'图片',video:'视频',text:'纯文字'})[state.kind]],
+    state.author&&['author','作者：@'+state.author],
     dates&&['dates',`${state.date_from||'不限'} 至 ${state.date_to||'不限'}`],
     notes&&['note','有备注'],
     orientation&&['orientation',orientation],
@@ -489,7 +491,7 @@ function openFilterDraft(){
   $('feed-load-preferences').hidden=isVideoFeed();
   $('feed-tag-search').value='';
   $('feed-filter-error').textContent='';
-  const params=new URLSearchParams({limit:1000,favorite:feedIsBookmarks(),user:state.user});
+  const params=new URLSearchParams({limit:1000,favorite:feedIsBookmarks(),user:state.user||state.author||''});
   const key=params.toString(),controller=new AbortController();
   const draft=filterDraft={controller,selected:new Set(tagList(state.tags||state.tag)),items:filterTagCache.get(key),error:''};
   loadCollectionFilter(draft);
@@ -682,7 +684,7 @@ function renderFilterTags(){
     if(input.checked)selected.add(input.value);else selected.delete(input.value);
   };
 }
-function applyFilterDraft(event){
+function applyFilterDraft(event,{live=false,resetAuthor=false}={}){
   event.preventDefault();
   if(!filterDraft)return;
   const date_from=$('feed-date-from').value,date_to=$('feed-date-to').value;
@@ -695,10 +697,12 @@ function applyFilterDraft(event){
   const media=feedMediaFilters({orientation:$('feed-orientation').value,min_duration:min,max_duration:max,min_size},kind);
   const list=[...filterDraft.selected],mode=$('feed-load-mode').value==='pages'?'pages':'infinite';
   const values={...feedRouteValues(),...media,has_note:$('feed-has-note').checked,date_from,date_to,
-    kind:selectedKind,tags_mode:$('feed-tags-mode').value==='all'?'all':'',collection_id:$('feed-collection').value,
+    kind:selectedKind,author:resetAuthor?'':state.author,tags_mode:$('feed-tags-mode').value==='all'?'all':'',collection_id:$('feed-collection').value,
     include_replies:!$('feed-replies-label').hidden&&$('feed-include-replies').checked?1:'',
     tag:list.length===1?list[0]:'',tags:list.length>1?list.join(','):''};
   if(!isVideoFeed()){feedLoadMode=mode;savePreference('feedLoadMode',mode);}
+  $('feed-filter-error').textContent='';
+  if(live)return keepMobileFilters(()=>navigate(state.view,values));
   dismissPopup(true);
   return navigate(state.view,values);
 }

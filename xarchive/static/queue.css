@@ -183,7 +183,7 @@
 .xa-queue-row-main button, .xa-queue-drawer button { min-block-size: 40px; }
 .xa-queue-rail [hidden], .xa-queue-drawer [hidden] { display: none !important; }
 
-@media (width < 768px) {
+@media (width <= 768px) {
   .xa-queue-root {
     --xa-queue-bottom: calc(var(--x-bottom-height) + env(safe-area-inset-bottom) + 8px);
     position: fixed;

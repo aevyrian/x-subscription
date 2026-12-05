@@ -17,11 +17,17 @@ XArchive is a self-hosted archive for X (Twitter). Save individual posts or subs
 
 ## See it in use
 
-These XA-5 SwiftUI-inspired web previews use synthetic library data. They show the web app, not a native SwiftUI client.
+XA-6 puts Library, Workbench, Search, and Settings in the mobile tab bar. The Library filter sheet updates the list as you choose. Desktop keeps the sidebar and quick search with Ctrl+K (Command+K on macOS).
 
-![Library on desktop at 1440 px in light mode](docs/screenshots/xa5-desktop-library.png)
+These screenshots show the web app in Chrome with synthetic data. XA-6 is a source checkpoint, not a native client or a published release.
 
-![Settings on mobile at 390 px in dark mode](docs/screenshots/xa5-mobile-settings.png)
+![Mobile reading feed, 390 px](docs/screenshots/xa6-mobile-feed.png)
+
+![Mobile Library filter sheet, 390 px](docs/screenshots/xa6-mobile-filters.png)
+
+![Settings → About on mobile in dark mode, 390 px](docs/screenshots/xa6-mobile-about.png)
+
+![Desktop library, 1440 px](docs/screenshots/xa6-desktop.png)
 
 ## How it works
 

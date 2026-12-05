@@ -11,15 +11,15 @@ for (const [attribute, files] of [
 ]) {
   const matched = [...index.matchAll(new RegExp(attribute + '="/static/([^"?]+)\\?v=\\d{8}(?:v|-x)\\d+"([^>]*)>', 'g'))];
   assert.deepEqual(matched.map(match => match[1]), files);
-  assert.ok(matched.every(match => match[0].includes('?v=20261205-x18"')));
+  assert.ok(matched.every(match => match[0].includes('?v=20261205-x19"')));
   if (attribute === 'src') assert.ok(matched.every(match => /\bdefer\b/.test(match[2])));
 }
 assert.equal((index.match(/<header id="view-header" class="masthead">/g) || []).length, 1);
-assert.match(index, /id="view-header"[^]*?id="home-mobile-head"[^]*?id="page-head"[^]*?id="archive-filters" class="x-tab-bar archive-controls"[^]*?class="x-tabs feed-tabs"[^]*?<\/header>\s*<div class="workspace">[^]*?id="applied-filters"[^>]*\bhidden/);
+assert.match(index, /id="view-header"[^]*?id="page-head"[^]*?id="archive-filters" class="x-tab-bar archive-controls"[^]*?class="x-tabs feed-tabs"[^]*?<\/header>\s*<div class="workspace">[^]*?id="applied-filters"[^>]*\bhidden/);
 assert.match(index, /id="queue-anchor" class="xa-queue-anchor x-rail-end"[^]*?id="rail-more"[^]*?id="settings-menu"[^]*?id="queue-trigger"/);
 const desktopNav = index.match(/<nav aria-label="主导航"[^]*?<\/nav>/)[0];
-assert.equal([...desktopNav.matchAll(/data-nav=/g)].length,8);
-assert.doesNotMatch(desktopNav, /搜索/);
+assert.equal([...desktopNav.matchAll(/data-nav=/g)].length,9);
+assert.match(desktopNav, /data-nav="search"/);
 assert.doesNotMatch(index, /class="(?:topbar|right-sidebar)"|id="collection-panel"|\sstyle\s*=/i);
 assert.match(index, /<dialog id="command-dialog"/);
 assert.match(index, /id="feed-toolbar"/);
@@ -145,9 +145,11 @@ assert.equal(run("postTimeLabel('bad')"),'');
 assert.match(run("postCard({...sample,is_long:true,quote_ref:{tweet_id:'2',user:'Some_User',display_name:'<Example>',text:'Quoted body'}})"), /is-long-copy[^]*?<blockquote[^]*?&lt;Example&gt;[^]*?@Some_User[^]*?Quoted body/);
 assert.match(run("postCard({...sample,posted_at:'2026-11-29 10:00:00'},true)"), /<dt>发布时间<\/dt>/);
 const mobileNav = index.match(/<nav id="mobile-nav"[^]*?<\/nav>/)[0];
-assert.deepEqual([...mobileNav.matchAll(/data-nav="([^"]+)"/g)].map(match=>match[1]),['archive','videos','bloggers','favorites']);
-assert.match(mobileNav, /id="mobile-more"[^>]*aria-controls="mobile-nav-menu"/);
-assert.match(index, /<dialog id="mobile-nav-menu"[^]*?data-action="open-command"[^]*?data-action="open-queue"[^]*?id="mobile-export-current"[^]*?data-action="refresh-view"[^]*?data-action="logout"/);
+assert.deepEqual([...mobileNav.matchAll(/data-nav="([^"]+)"/g)].map(match=>match[1]),['archive','tasks','search','settings']);
+assert.doesNotMatch(mobileNav, /data-nav="(?:videos|bloggers|favorites)"|mobile-more/);
+assert.match(index, /id="page-head-actions"[^]*?id="mobile-more"[^>]*aria-controls="mobile-nav-menu"/);
+assert.match(index, /<dialog id="filter-sheet"[^>]*aria-labelledby="sheet-title"/);
+assert.match(index, /<dialog id="mobile-nav-menu"[^]*?data-nav="bloggers"[^]*?data-nav="favorites"[^]*?data-action="open-queue"[^]*?id="mobile-export-current"[^]*?data-action="refresh-view"[^]*?data-action="logout"/);
 assert.match(run('galleryCard(sample)'), /class="wall-card"/);
 assert.match(run('galleryCard({...sample,media:[]})'), /wall-quote/);
 assert.match(run("galleryCard({...sample,media:[{kind:'video',url:'/api/v1/media/5',duration:91.8}]})"), /data-video-duration>1:31</);
@@ -396,7 +398,7 @@ assert.match(node('command-results').innerHTML,/最近作者/);
 assert.match(node('command-results').innerHTML,/精选作者/);
 assert.match(node('command-results').innerHTML,/#摄影/);
 assert.ok(requests.some(r=>r.path==='/tags?limit=12'));
-for(const [term, label] of [['硬盘','资料库与存储'],['周期','订阅计划'],['重试','下载'],['星标','精选博主'],['代理','下载代理'],['cookie','X 登录与 Cookie'],['脚本','脚本与扩展'],
+for(const [term, label] of [['硬盘','资料库与存储'],['周期','订阅计划'],['重试','工作台 · 下载'],['星标','精选博主'],['代理','下载代理'],['cookie','X 登录与 Cookie'],['脚本','脚本与扩展'],
   ...['横屏','竖屏','时长','文件体积','最小文件','MB'].map(term=>[term,'进阶筛选']),...['账号池','多账号','备用号'].map(term=>[term,'多账号 Cookie 池']),
   ...['巡检','去重','坏文件'].map(term=>[term,'媒体巡检与重复文件清理']),...['快照','热备','数据库备份'].map(term=>[term,'数据库热备快照'])]){
   assert.equal(run(`commandMatches(${JSON.stringify(term)})[0].label`),label);
@@ -591,11 +593,11 @@ assert.equal(location.search,'?q=holiday');
 assert.deepEqual(scrolls.at(-1),[0,360]);
 
 for (const [url, tabs, title, add, bookmarks] of [
-  ['',true,'首页',false,false],
+  ['',true,'媒体库',false,false],
   ['?view=videos',true,'仅视频',false,false],
   ['?view=favorites',false,'书签',false,true],
   ['?view=bloggers',false,'博主',true,false],
-  ['?view=tasks',false,'下载',true,false],
+  ['?view=tasks',false,'工作台',true,false],
   ['?view=subscriptions',false,'订阅',true,false],
   ['?view=settings',false,'设置',false,false],
   ['?view=exports',false,'导出',false,false],
@@ -604,7 +606,7 @@ for (const [url, tabs, title, add, bookmarks] of [
   await run('route()');
   assert.equal(node('archive-filters').hidden,!tabs,url);
   assert.equal(node('page-head').hidden,false,url);
-  assert.equal(node('home-mobile-head').hidden,Boolean(url),url);
+  assert.equal(node('workbench-nav').hidden,!/view=(tasks|subscriptions|exports)/.test(url),url);
   assert.equal(node('assist-inner').hidden,Boolean(url),url);
   assert.equal(node('page-title').textContent,title,url);
   assert.equal(node('page-add').hidden,!add,url);
@@ -754,7 +756,7 @@ test('博主档案保留标签，独立队列不再挤占资料正文',()=>{
   assert.match(index,/<button[^>]*data-action="all-tasks">查看全部任务<\/button>/);
 });
 
-test('移动端更多菜单保留展开状态，并在选择设置后把焦点落到设置搜索', async () => {
+test('移动端次要页面操作保留展开状态，选择所有博主后焦点返回主内容', async () => {
   const more=node('mobile-more'), menu=node('mobile-nav-menu');
   run("api=async path=>path==='/settings'?{}:{items:[]}");
   more.onclick();
@@ -764,11 +766,11 @@ test('移动端更多菜单保留展开状态，并在选择设置后把焦点�
   menu.onclose();
   assert.equal(more.attrs['aria-expanded'],'false');
   more.onclick();
-  const option={dataset:{nav:'settings'},closest:selector=>selector==='#mobile-nav-menu'?menu:null};
+  const option={dataset:{nav:'bloggers'},closest:selector=>selector==='#mobile-nav-menu'?menu:null};
   await click({target:{closest:selector=>selector==='[data-nav]'?option:null}});
   assert.equal(menu.open,false);
-  assert.equal(new URLSearchParams(location.search).get('view'),'settings');
-  assert.equal(ctx.document.activeElement,node('settings-search'));
+  assert.equal(new URLSearchParams(location.search).get('view'),'bloggers');
+  assert.equal(ctx.document.activeElement,node('main-content'));
 });
 
 test('新主题在浅深表面上保持正文、强调色和主要操作的可读对比度', () => {
@@ -786,4 +788,30 @@ test('新主题在浅深表面上保持正文、强调色和主要操作的可�
     }
     assert.ok(ratio(get('edge'),get('bg'))>=3,'input outline');
   }
+});
+
+
+test('搜索是独立非模态页面并复用原来的帖子与作者检索',async()=>{
+  run("api=async path=>{requests.push({path});return {items:[],total:0};}");
+  location.search='?view=search';
+  await run('route()');
+  assert.equal(node('search-page').hidden,false);
+  assert.equal(node('command-content').parentElement,node('search-page'));
+  assert.equal(Boolean(node('command-dialog').open),false);
+  node('search').value='测试检索';
+  node('search').oninput({isComposing:false});
+  await node('search-form').onsubmit({preventDefault(){}});
+  assert.equal(new URLSearchParams(location.search).get('q'),'测试检索');
+  assert.ok(requests.some(r=>r.path.startsWith('/posts?')&&new URLSearchParams(r.path.split('?')[1]).get('q')==='测试检索'));
+  assert.equal(node('command-dialog').open,false);
+});
+
+test('作者筛选复用帖子查询的 user 参数，不把媒体库跳成博主档案',async()=>{
+  location.search='?author=abc&kind=image';
+  await run('route()');
+  assert.equal(run('state.user'),'');
+  assert.equal(run('state.author'),'abc');
+  assert.equal(run("archiveParams().get('user')"),'abc');
+  assert.equal(run("archiveParams().has('author')"),false);
+  assert.match(node('filter-context').innerHTML,/作者：@abc/);
 });

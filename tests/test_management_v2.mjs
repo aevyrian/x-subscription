@@ -25,7 +25,7 @@ function management(api) {
     esc: value => String(value ?? '').replace(/[<>&"]/g, c => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' }[c])),
     date: value => String(value || '—'), icon: () => '', avatar: () => '', xLink: () => '', empty: title => title,
     scheduleOptions: () => '<option value="weekly">每七天一次</option>', toast: message => notices.push(message),
-    handleError: error => { throw error; }, route: async () => {}, overview: async () => {}, showEdit: () => {},
+    handleError: error => { throw error; }, route: async () => {}, keepMobileFilters: load => load(), overview: async () => {}, showEdit: () => {},
     navigate: (...args) => navigations.push(args),
     pagination: () => {}, confirm: () => true, window: { scrollY: 200, scrollTo() {},addEventListener(name,fn){windowEvents.set(name,fn);},dispatchEvent(event){themeEvents.push(event);windowEvents.get(event.type)?.(event);} },
     CustomEvent: class {constructor(type,{detail}){this.type=type;this.detail=detail;}},

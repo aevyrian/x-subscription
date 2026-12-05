@@ -17,11 +17,17 @@
 
 ## 实际界面
 
-以下 XA-5 截图是使用合成资料库数据拍摄的 SwiftUI 风格网页预览，展示的是网页应用，不是原生 SwiftUI 客户端。
+XA-6 在手机底栏提供媒体库、工作台、搜索和设置。媒体库筛选面板在选择条件时即时更新列表。桌面保留侧栏和 Ctrl+K 快速搜索（macOS 为 Command+K）。
 
-![桌面浅色资料库，宽 1440 像素](docs/screenshots/xa5-desktop-library.png)
+截图来自使用合成数据的 Chrome 网页。XA-6 是源码检查点，不是原生客户端或已发布的版本。
 
-![移动端深色设置页，宽 390 像素](docs/screenshots/xa5-mobile-settings.png)
+![手机阅读流，宽 390 像素](docs/screenshots/xa6-mobile-feed.png)
+
+![手机媒体库筛选面板，宽 390 像素](docs/screenshots/xa6-mobile-filters.png)
+
+![手机深色设置的「关于」页，宽 390 像素](docs/screenshots/xa6-mobile-about.png)
+
+![桌面资料库，宽 1440 像素](docs/screenshots/xa6-desktop.png)
 
 ## 工作方式
 

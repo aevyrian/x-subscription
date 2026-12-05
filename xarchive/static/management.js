@@ -650,7 +650,7 @@ async function refreshManagementFilters(view,control,focusId=control.id){
   if(state!==view)return;
   const focus=document.activeElement===control,start=control.selectionStart,end=control.selectionEnd;
   setManagementOffset(0);
-  const request=route(),sequence=renderSequence;
+  const request=keepMobileFilters(()=>route()),sequence=renderSequence;
   try{await request;}catch(error){handleError(error);}
   if(sequence!==renderSequence)return;
   if(focus&&state.view===view.view&&(!document.activeElement||document.activeElement===document.body||document.activeElement===control)){
@@ -676,7 +676,7 @@ document.addEventListener('change',event=>{
   const view=state,filters=managementFilters[view.view];
   if(!filters||!['sort','health','featured'].includes(field))return;
   clearTimeout(managementSearchTimer);
-  if(field==='featured')return navigate('subscriptions',{featured:control.checked?1:0,plan_order:view.plan_order});
+  if(field==='featured')return keepMobileFilters(()=>navigate('subscriptions',{featured:control.checked?1:0,plan_order:view.plan_order}));
   filters[field]=control.value;
   if(field==='sort'&&view.view==='subscriptions'){
     const params=new URLSearchParams(location.search);
@@ -1297,8 +1297,9 @@ function managementAboutSettings(){
       </section>
       <section aria-labelledby="settings-release-notes">
         <h3 id="settings-release-notes" tabindex="-1">版本更新</h3>
-        <p class="field-help">本构建包含的变更。</p>
+        <p class="field-help">重建源码的更新记录。XA 编号不是网站或脚本的发行版本。</p>
         <ul>
+          <li><strong>XA-6</strong> 手机可直达媒体库、工作台、搜索和设置。筛选面板即时更新结果，阅读流和图片网格不再挤在桌面布局里。</li>
           <li><strong>XA-1</strong> 自动任务可跨天分批继续，沿用已保存进度。</li>
           <li><strong>XA-2</strong> 删除临时状态快照失败时，保留原有冷却和鉴权状态。</li>
           <li><strong>XA-3</strong> 对齐重试行为，并用索引加快大库查询。</li>
@@ -1351,7 +1352,9 @@ async function renderSettings(sequence=renderSequence,signal){
     scriptcat:()=>connectionSettings(clients?.items||[]),storage:storageSettings,appearance:managementAppearanceSettings,
     'product-info':managementAboutSettings};
   const glyphs={accounts:'users',capture:'download',schedule:'calendar',ai:'sparkle',scriptcat:'code',storage:'collection',appearance:'monitor','product-info':'info'};
-  const nav=Object.entries(managementSettingsGroups).map(([key,title])=>`<button type="button" data-settings="${key}" aria-current="${section===key?'page':'false'}"><span class="settings-category">${icon(glyphs[key])}<span>${title}</span></span>${icon('chevron')}</button>`).join('');
+  const navItems=Object.entries(managementSettingsGroups).map(([key,title])=>`<button type="button" data-settings="${key}" aria-current="${section===key?'page':'false'}"><span class="settings-category">${icon(glyphs[key])}<span>${title}</span></span>${icon('chevron')}</button>`);
+  const nav=`<div class="settings-group-list" role="group" aria-label="归档与服务">${navItems.slice(0,-2).join('')}</div>
+    <div class="settings-group-list" role="group" aria-label="此浏览器与产品">${navItems.slice(-2).join('')}</div>`;
   return `<div id="settings-layout" class="settings-layout settings-split" data-settings-detail="${detail}" data-setting-target="${esc(field)}">
     <div class="settings-search"><label for="settings-search">搜索设置</label><input type="search" id="settings-search" maxlength="100" value="${esc(query)}" placeholder="例如 Cookie、代理或热备" aria-controls="settings-results">
     <div class="settings-results" id="settings-results" role="region" aria-label="设置搜索结果" aria-live="polite"${query.trim()?'':' hidden'}>${managementSettingsResults(query)}</div></div>

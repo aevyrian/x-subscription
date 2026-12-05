@@ -41,7 +41,7 @@
     const railMore = document.getElementById('rail-more'), mobileMore = document.getElementById('mobile-more');
     const mobileMenu = document.getElementById('mobile-queue-trigger');
     const desktopFeedback = document.getElementById('queue-feedback');
-    const narrow = window.matchMedia('(width < 768px)');
+    const narrow = window.matchMedia('(width <= 768px)');
     const root = element('div', 'root'), drawer = element('section', 'drawer');
     drawer.id = 'xa-queue-drawer';
     drawer.setAttribute('aria-labelledby', 'xa-queue-title');

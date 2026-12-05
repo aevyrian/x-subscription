@@ -6,21 +6,21 @@
   <meta name="color-scheme" content="light dark">
   <title>拾存 · 私人归档</title>
   <link rel="icon" href="data:,">
-  <link rel="stylesheet" href="/static/style.css?v=20261205-x18">
-  <link rel="stylesheet" href="/static/feed.css?v=20261205-x18">
-  <link rel="stylesheet" href="/static/profile.css?v=20261205-x18">
-  <link rel="stylesheet" href="/static/management.css?v=20261205-x18">
-  <link rel="stylesheet" href="/static/queue.css?v=20261205-x18">
-  <link rel="stylesheet" href="/static/viewer.css?v=20261205-x18">
-  <link rel="stylesheet" href="/static/x-theme.css?v=20261205-x18">
-  <script src="/static/viewer.js?v=20261205-x18" defer></script>
-  <script src="/static/video_player.js?v=20261205-x18" defer></script>
-  <script src="/static/feed.js?v=20261205-x18" defer></script>
-  <script src="/static/profile.js?v=20261205-x18" defer></script>
-  <script src="/static/export_studio.js?v=20261205-x18" defer></script>
-  <script src="/static/management.js?v=20261205-x18" defer></script>
-  <script src="/static/queue.js?v=20261205-x18" defer></script>
-  <script src="/static/app.js?v=20261205-x18" defer></script>
+  <link rel="stylesheet" href="/static/style.css?v=20261205-x19">
+  <link rel="stylesheet" href="/static/feed.css?v=20261205-x19">
+  <link rel="stylesheet" href="/static/profile.css?v=20261205-x19">
+  <link rel="stylesheet" href="/static/management.css?v=20261205-x19">
+  <link rel="stylesheet" href="/static/queue.css?v=20261205-x19">
+  <link rel="stylesheet" href="/static/viewer.css?v=20261205-x19">
+  <link rel="stylesheet" href="/static/x-theme.css?v=20261205-x19">
+  <script src="/static/viewer.js?v=20261205-x19" defer></script>
+  <script src="/static/video_player.js?v=20261205-x19" defer></script>
+  <script src="/static/feed.js?v=20261205-x19" defer></script>
+  <script src="/static/profile.js?v=20261205-x19" defer></script>
+  <script src="/static/export_studio.js?v=20261205-x19" defer></script>
+  <script src="/static/management.js?v=20261205-x19" defer></script>
+  <script src="/static/queue.js?v=20261205-x19" defer></script>
+  <script src="/static/app.js?v=20261205-x19" defer></script>
 </head>
 <body>
   <p id="startup" class="startup loading-state" role="status">正在打开归档…</p>
@@ -44,13 +44,14 @@
       <div class="x-rail-inner">
         <a class="x-brand brand" href="/" aria-label="拾存首页"><span class="x-brand-symbol" data-icon="collection"></span><span class="x-brand-name">拾存</span></a>
         <nav aria-label="主导航">
-          <button class="x-nav-item" type="button" data-nav="archive" aria-label="首页"><span data-icon="home"></span><span class="x-nav-label">首页</span></button>
+          <button class="x-nav-item" type="button" data-nav="archive" aria-label="媒体库"><span data-icon="collection"></span><span class="x-nav-label">媒体库</span></button>
           <button class="x-nav-item" type="button" data-nav="videos" aria-label="视频"><span data-icon="video"></span><span class="x-nav-label">视频</span></button>
           <button class="x-nav-item" type="button" data-nav="bloggers" aria-label="博主"><span data-icon="users"></span><span class="x-nav-label">博主</span></button>
           <button class="x-nav-item" type="button" data-nav="favorites" aria-label="书签"><span data-icon="bookmark"></span><span class="x-nav-label">书签</span></button>
           <button class="x-nav-item" type="button" data-nav="exports" aria-label="导出"><span data-icon="sparkle"></span><span class="x-nav-label">导出</span></button>
-          <button class="x-nav-item" type="button" data-nav="tasks" aria-label="下载"><span data-icon="download"></span><span class="x-nav-label">下载</span></button>
+          <button class="x-nav-item" type="button" data-nav="tasks" aria-label="工作台"><span data-icon="download"></span><span class="x-nav-label">工作台</span></button>
           <button class="x-nav-item" type="button" data-nav="subscriptions" aria-label="订阅"><span data-icon="calendar"></span><span class="x-nav-label">订阅</span></button>
+          <button class="x-nav-item" type="button" data-nav="search" aria-label="搜索"><span data-icon="search"></span><span class="x-nav-label">搜索</span></button>
           <button class="x-nav-item" type="button" data-nav="settings" aria-label="设置"><span data-icon="settings"></span><span class="x-nav-label">设置</span></button>
         </nav>
         <button class="primary x-add" type="button" data-action="add" aria-label="添加下载"><span data-icon="plus"></span><span>添加下载</span></button>
@@ -70,15 +71,13 @@
     </aside>
     <main id="main-content" class="x-main" tabindex="-1">
     <header id="view-header" class="masthead">
-      <div id="home-mobile-head" class="x-home-mobile-head" hidden>
-        <button id="command-trigger" class="icon-button" type="button" aria-label="搜索归档、标签或博主" aria-haspopup="dialog" aria-controls="command-dialog" aria-keyshortcuts="Control+K Meta+K"><span data-icon="search"></span></button>
-        <a class="x-mobile-logo" href="/" aria-label="拾存首页"><span class="x-brand-symbol" data-icon="collection"></span><span class="x-brand-name">拾存</span></a>
-        <button id="sidebar-add" class="icon-button" type="button" data-action="add" aria-label="添加下载"><span data-icon="plus"></span></button>
-      </div>
       <div id="page-head" class="x-page-head" hidden>
         <button id="profile-back" class="icon-button" type="button" data-action="profile-back" aria-label="返回博主" hidden><span data-icon="back"></span></button>
-        <h1 id="page-title">首页</h1>
+        <h1 id="page-title">媒体库</h1>
         <div id="page-head-actions" class="x-page-head-actions">
+          <button id="command-trigger" class="icon-button desktop-search-trigger" type="button" aria-label="快速搜索归档" aria-haspopup="dialog" aria-controls="command-dialog" aria-keyshortcuts="Control+K Meta+K"><span data-icon="search"></span></button>
+          <button id="mobile-filter-trigger" class="icon-button mobile-header-action" type="button" aria-label="筛选" aria-haspopup="dialog" aria-controls="filter-sheet" aria-expanded="false" hidden><span data-icon="sliders"></span><b id="mobile-filter-count" class="mobile-filter-count" hidden></b></button>
+          <button id="mobile-more" class="icon-button mobile-header-action" type="button" aria-label="页面操作" aria-haspopup="dialog" aria-controls="mobile-nav-menu" aria-expanded="false"><span data-icon="more"></span></button>
           <button id="page-add" class="quiet" type="button" data-action="add" hidden><span data-icon="plus"></span>添加</button>
           <button id="page-export-bookmarks" class="quiet" type="button" data-action="export-bookmarks" aria-label="导出全部书签" hidden><span data-icon="sparkle"></span>导出</button>
         </div>
@@ -128,7 +127,7 @@
                     <label for="feed-load-mode">浏览方式</label><select id="feed-load-mode"><option value="infinite">无限滚动</option><option value="pages">分页跳页</option></select>
                   </div>
                   <p id="feed-filter-error" class="error small" role="alert"></p>
-                  <div class="filter-footer"><button type="button" id="reset-filter-draft" class="text-button">重置筛选</button><button type="submit" class="primary">应用</button></div>
+                  <div class="filter-footer"><button type="button" id="reset-filter-draft" class="text-button">重置筛选</button><button type="submit" class="primary filter-apply">应用</button></div>
                 </form>
               </div>
             </div>
@@ -136,6 +135,13 @@
     </header>
 
     <div class="workspace">
+        <nav id="workbench-nav" class="workbench-nav" aria-label="工作台页面" hidden>
+          <button type="button" data-nav="tasks">下载任务</button>
+          <button type="button" data-nav="subscriptions">订阅</button>
+          <button type="button" data-nav="exports">导出</button>
+          <button type="button" class="workbench-add" data-action="add" aria-label="添加下载"><span data-icon="plus"></span></button>
+        </nav>
+        <section id="search-page" class="search-page" aria-label="浏览和搜索归档" hidden></section>
         <div id="route-context" class="route-context" hidden></div>
         <div class="applied-filters" id="applied-filters" hidden><div id="filter-context" class="filter-context"></div><button id="clear-filters" class="filter-reset" type="button">清除筛选</button></div>
 
@@ -189,29 +195,46 @@
       </div>
     </aside>
     <nav id="mobile-nav" class="x-bottom-nav" aria-label="底部主导航">
-      <button type="button" data-nav="archive" aria-label="首页"><span data-icon="home"></span><span>首页</span></button>
-      <button type="button" data-nav="videos" aria-label="视频"><span data-icon="video"></span><span>视频</span></button>
-      <button type="button" data-nav="bloggers" aria-label="博主"><span data-icon="users"></span><span>博主</span></button>
-      <button type="button" data-nav="favorites" aria-label="书签"><span data-icon="bookmark"></span><span>书签</span></button>
-      <button id="mobile-more" type="button" aria-label="更多导航" aria-haspopup="dialog" aria-controls="mobile-nav-menu" aria-expanded="false"><span data-icon="more"></span><span>更多</span></button>
+      <button type="button" data-nav="archive"><span data-icon="collection"></span><span>媒体库</span></button>
+      <button type="button" data-nav="tasks"><span data-icon="download"></span><span>工作台</span></button>
+      <button type="button" data-nav="search"><span data-icon="search"></span><span>搜索</span></button>
+      <button type="button" data-nav="settings"><span data-icon="settings"></span><span>设置</span></button>
     </nav>
     <button id="feed-top" class="back-top" type="button" data-action="feed-top" title="回到顶部" aria-label="回到顶部" hidden><span data-icon="up"></span></button>
   </div>
 
-  <dialog id="mobile-nav-menu" class="settings-popover" aria-labelledby="mobile-nav-title">
-    <div class="dialog-heading"><h2 id="mobile-nav-title">更多</h2><button type="button" class="icon-button" data-close="mobile-nav-menu" aria-label="关闭更多菜单"><span data-icon="close"></span></button></div>
-    <button type="button" data-nav="tasks"><span data-icon="download"></span>下载</button>
-    <button type="button" data-nav="exports"><span data-icon="sparkle"></span>导出</button>
-    <button type="button" data-nav="subscriptions"><span data-icon="calendar"></span>订阅</button>
-    <button type="button" data-nav="settings"><span data-icon="settings"></span>设置</button>
-    <button type="button" data-action="open-command" aria-haspopup="dialog" aria-controls="command-dialog"><span data-icon="search"></span>搜索归档</button>
+  <dialog id="filter-sheet" class="xa6-sheet" aria-labelledby="sheet-title">
+    <div class="xa6-sheet-frame">
+      <div class="dialog-heading"><h2 id="sheet-title">筛选</h2><button type="button" id="sheet-close" class="icon-button" aria-label="关闭筛选" autofocus><span data-icon="close"></span></button></div>
+      <div class="xa6-sheet-scroll">
+        <div id="sheet-sections" class="sheet-sections" hidden>
+          <div id="sheet-author-row" class="sheet-author-row">
+            <label for="sheet-author-query">查找作者</label>
+            <input type="search" id="sheet-author-query" maxlength="100" placeholder="输入名称或 @账号" autocomplete="off" enterkeyhint="search">
+            <label for="sheet-author">作者<select id="sheet-author"><option value="">全部作者</option></select></label>
+            <p id="sheet-author-status" class="muted small" role="status" hidden></p>
+          </div>
+        </div>
+        <div id="sheet-controls"></div>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog id="mobile-nav-menu" class="settings-popover xa6-utilities" aria-labelledby="mobile-nav-title">
+    <div class="dialog-heading"><h2 id="mobile-nav-title">页面操作</h2><button type="button" class="icon-button" data-close="mobile-nav-menu" aria-label="关闭页面操作" autofocus><span data-icon="close"></span></button></div>
+    <button type="button" data-nav="bloggers"><span data-icon="users"></span>所有博主</button>
+    <button type="button" data-nav="favorites"><span data-icon="bookmark"></span>书签</button>
+    <button type="button" data-action="add"><span data-icon="plus"></span>添加下载</button>
+    <button type="button" data-settings="storage"><span data-icon="collection"></span>资料库与存储</button>
     <button id="mobile-queue-trigger" type="button" data-action="open-queue" aria-controls="xa-queue-drawer" aria-expanded="false"><span data-icon="download"></span>打开下载队列</button>
+    <button type="button" id="mobile-export-bookmarks" data-action="export-bookmarks" hidden><span data-icon="bookmark"></span>导出全部书签</button>
     <button type="button" id="mobile-export-current" data-action="export-current" hidden><span data-icon="sparkle"></span>导出当前视图</button>
     <button type="button" data-action="refresh-view"><span data-icon="refresh"></span>刷新当前页</button>
     <button type="button" data-action="logout"><span data-icon="logout"></span>退出登录</button>
   </dialog>
 
   <dialog id="command-dialog" class="command-dialog" aria-labelledby="command-title">
+    <div id="command-content" class="command-content">
     <h2 id="command-title" class="sr-only">全局搜索和快速跳转</h2>
     <form id="search-form" class="search command-input" role="search">
       <span data-icon="search"></span>
@@ -226,6 +249,7 @@
     <p id="command-status" class="sr-only" role="status"></p>
     <p id="command-lookup-note" class="command-lookup-note muted small" aria-hidden="true" hidden></p>
     <div id="command-results" class="command-results" role="listbox" aria-label="搜索建议"></div>
+    </div>
   </dialog>
   <dialog id="add-dialog" aria-labelledby="add-title">
     <form id="intake-form">
