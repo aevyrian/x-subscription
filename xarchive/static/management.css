@@ -391,6 +391,14 @@
   overflow-wrap: anywhere;
 }
 .settings-body { padding: 1.3rem var(--x-gutter, 16px); }
+.settings-about { max-inline-size: 56rem; overflow-wrap: anywhere; line-height: 1.55; }
+.settings-about section + section { margin-block-start: 16px; padding-block-start: 16px; border-block-start: 1px solid var(--line); }
+.settings-about h3 { margin: 0; font-size: .95rem; font-weight: 650; }
+.settings-about :is(dl,p,ul) { margin: 8px 0 0; }
+.settings-about dl { display: grid; grid-template-columns: minmax(0, max-content) minmax(0, 1fr); gap: 4px 12px; }
+.settings-about dd { margin: 0; font-variant-numeric: tabular-nums; }
+.settings-about ul { padding-inline-start: 1.25em; }
+.settings-about li + li { margin-block-start: 4px; }
 .settings-body form, .settings-body .connection { max-width: 56rem; }
 .settings-body form, .settings-field { display: grid; justify-items: start; gap: .5rem; }
 .settings-body form>input:not([type=checkbox]), .settings-body textarea,

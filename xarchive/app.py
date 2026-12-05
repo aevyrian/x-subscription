@@ -34,6 +34,26 @@ from .task_contracts import BulkSnapshotConflict, TaskBulkCoordinator, queue_pro
 from .video_feed import list_video_feed
 
 STATIC = Path(__file__).resolve().parent / 'static'
+USERSCRIPT = STATIC.parent / 'integration' / 'xarchive.user.js'
+
+
+def _release_version(value):
+    return value if re.fullmatch(r'[0-9]+(?:\.[0-9]+){2}', value) and len(value) <= 32 else None
+
+
+def _userscript_version():
+    # Read metadata only from the same shipped file the install route serves.
+    try:
+        with USERSCRIPT.open('rb') as script:
+            header = script.read(4096)
+    except OSError:
+        return None
+    _, start, body = header.partition(b'// ==UserScript==')
+    metadata, end, _ = body.partition(b'// ==/UserScript==')
+    if not (start and end):
+        return None
+    match = re.search(r'^//[ \t]+@version[ \t]+(\S+)[ \t]*\r?$', metadata.decode('utf-8', errors='replace'), re.M)
+    return _release_version(match[1]) if match else None
 
 
 def digest(value):
@@ -181,6 +201,8 @@ class PostEdit(Body):
 
 
 def create_app(data_dir=None, run_worker=True, runner=None):
+    site_version = _release_version(os.environ.get('XARCHIVE_VERSION', ''))
+    scriptcat_version = _userscript_version()
     store = Store(data_dir or os.environ.get('XARCHIVE_DATA', 'data'))
     from . import engine
     from .engine import Engine, parse_cookies
@@ -692,7 +714,8 @@ def create_app(data_dir=None, run_worker=True, runner=None):
                 'proxy_configured': bool(store.setting('x_proxy')),
                 'legacy_attached': bool(store.legacy),
                 'default_schedule': store.setting('default_schedule', 'quarterly'),
-                'engine_version': gallery_dl.version.__version__, 'data_dir': str(store.root)}
+                'engine_version': gallery_dl.version.__version__, 'data_dir': str(store.root),
+                'site_version': site_version, 'scriptcat_version': scriptcat_version}
 
     def apply_settings(body, *, write_schedule=True, timeout_minutes=None):
         cookies = None
@@ -973,7 +996,6 @@ def create_app(data_dir=None, run_worker=True, runner=None):
 
     @app.get('/integrations/xarchive.user.js')
     def userscript():
-        return FileResponse(Path(__file__).resolve().parent / 'integration' / 'xarchive.user.js',
-                            media_type='application/javascript')
+        return FileResponse(USERSCRIPT, media_type='application/javascript')
 
     return app

@@ -685,8 +685,9 @@ document.addEventListener('change',event=>{
   }
   return refreshManagementFilters(view,control);
 });
-function settingsHeading(title,description){
-  return `<header class="settings-heading"><h2>${title}</h2>${description?`<p>${description}</p>`:''}</header>`;
+function settingsHeading(title,description,focusId){
+  const target=focusId?` id="${esc(focusId)}" tabindex="-1"`:'';
+  return `<header class="settings-heading"><h2${target}>${title}</h2>${description?`<p>${description}</p>`:''}</header>`;
 }
 function settingStatus(configured,ready,missing){
   return `<span class="setting-status" data-connected="${!!configured}">${configured?ready:missing}</span>`;
@@ -1221,7 +1222,7 @@ async function managementBackupAction(view,operation,{id}){
   }
 }
 
-const managementSettingsGroups={accounts:'账号',capture:'抓取',schedule:'调度',ai:'AI 与导出',scriptcat:'ScriptCat',storage:'存储与巡检',appearance:'界面与阅读'};
+const managementSettingsGroups={accounts:'账号',capture:'抓取',schedule:'调度',ai:'AI 与导出',scriptcat:'ScriptCat',storage:'存储与巡检',appearance:'界面与阅读','product-info':'关于'};
 const managementSettingsAliases={account:'accounts',updates:'capture',connections:'scriptcat',about:'storage'};
 const managementSettingsFields={
   accounts:[['cookies','主账号 X Cookie','cookies 登录态 凭证 清除 替换 登录'],['management-accounts','多账号池','account 备用账号 新增 编辑 停用 删除 单号测速 独立冷却']],
@@ -1231,6 +1232,7 @@ const managementSettingsFields={
   scriptcat:[['server-origin','安装脚本与站点地址','ScriptCat 脚本猫 安装 更新 地址 内网 公网'],['connection-password','ScriptCat 连接密码','password 密码 修改 清空 验证'],['scriptcat-clients','旧客户端令牌','token 客户端 撤销 连接']],
   storage:[['management-library-stats','资料库统计','library 归档 帖子 博主 计划'],['management-storage','媒体空间与排行','storage 体积 容量 硬盘 Top 20'],['storage-legacy','新旧媒体卷','legacy 挂载 只读 下载卷'],['management-maintenance','媒体巡检、修复与去重','scan 巡检 快速 深度 零字节 坏文件 修复 去重 重复 硬链接 资料库健康 只读巡检 缺失引用 未索引 孤儿'],['management-backups','SQLite 数据库热备','backup 快照 数据库 备份 热备 下载 删除']],
   appearance:[['settings-theme','外观主题','theme 深色 暗色 纯黑 浅色 跟随系统 深浅 系统 light dark'],['settings-feed-layout','默认阅读布局','layout 归档 动态 列表 网格 图片墙'],['settings-feed-loading','加载方式','pagination 分页 续加载 无限滚动']],
+  'product-info':[['settings-current-version','当前版本','关于 拾存 网站版本 站点版本 脚本版本 version'],['settings-version-intro','版本介绍','功能介绍 拾存简介'],['settings-release-notes','版本更新','更新记录 更新日志 发行说明 changelog']],
 };
 const managementSettingsIndex=Object.freeze(Object.entries(managementSettingsFields).flatMap(([group,entries])=>entries.map(([field,label,keywords])=>Object.freeze({group,field,label,keywords}))));
 const getSettingsSearchIndex=()=>managementSettingsIndex.slice();
@@ -1277,6 +1279,30 @@ function managementAppearanceSettings(){
       <div class="settings-save"><button class="primary" type="submit">保存阅读偏好</button></div><p id="appearance-feedback" class="field-help" role="status"></p>
     </form></div>`;
 }
+function managementAboutSettings(){
+  return settingsHeading('关于','拾存 · 私人归档','settings-about-heading')+`
+    <div class="settings-body settings-about">
+      <section aria-labelledby="settings-current-version">
+        <h3 id="settings-current-version" tabindex="-1">当前版本</h3>
+        <dl><dt>网站版本</dt><dd>${esc(settings.site_version||'未标记的构建')}</dd>
+        <dt>ScriptCat（本站可安装）</dt><dd>${esc(settings.scriptcat_version||'暂无法读取')}</dd></dl>
+      </section>
+      <section aria-labelledby="settings-version-intro">
+        <h3 id="settings-version-intro" tabindex="-1">版本介绍</h3>
+        <p>拾存用于归档 X 帖子，把图片和视频保存为本地媒体。订阅计划支持自动批量抓取，在工作台可查看进度、处理任务并浏览归档。</p>
+      </section>
+      <section aria-labelledby="settings-release-notes">
+        <h3 id="settings-release-notes" tabindex="-1">版本更新</h3>
+        <p class="field-help">本构建包含的变更。</p>
+        <ul>
+          <li><strong>XA-1</strong> 自动任务可跨天分批继续，沿用已保存进度。</li>
+          <li><strong>XA-2</strong> 删除临时状态快照失败时，保留原有冷却和鉴权状态。</li>
+          <li><strong>XA-3</strong> 对齐重试行为，并用索引加快大库查询。</li>
+          <li><strong>XA-4</strong> 设置新增「关于」，集中查看版本和更新说明。</li>
+        </ul>
+      </section>
+    </div>`;
+}
 const managementExportDefaultsKey='xarchive_export_defaults';
 function managementExportDefaults(){
   let data;
@@ -1317,7 +1343,8 @@ async function renderSettings(sequence=renderSequence,signal){
   if(sequence!==renderSequence)return '';
   settings={...data,...values};
   const panels={accounts:accountSettings,capture:downloadSettings,schedule:managementScheduleSettings,ai:managementAiSettings,
-    scriptcat:()=>connectionSettings(clients?.items||[]),storage:storageSettings,appearance:managementAppearanceSettings};
+    scriptcat:()=>connectionSettings(clients?.items||[]),storage:storageSettings,appearance:managementAppearanceSettings,
+    'product-info':managementAboutSettings};
   const nav=Object.entries(managementSettingsGroups).map(([key,title])=>`<button type="button" data-settings="${key}" aria-current="${section===key?'page':'false'}">${title}${icon('chevron')}</button>`).join('');
   return `<div id="settings-layout" class="settings-layout settings-split" data-settings-detail="${detail}" data-setting-target="${esc(field)}">
     <div class="settings-search"><label for="settings-search">搜索设置</label><input type="search" id="settings-search" maxlength="100" value="${esc(query)}" placeholder="例如 Cookie、代理或热备" aria-controls="settings-results">
@@ -1336,6 +1363,7 @@ function bindManagementSettingsSearch(section){
     const target=destination.closest?.('label')||destination;
     if(highlighted!==target){highlighted?.classList.remove('setting-search-hit');target.classList?.add('setting-search-hit');highlighted=target;}
     if(focus){destination.scrollIntoView?.({block:'nearest'});destination.focus?.({preventScroll:true});}
+    return true;
   };
   input.oninput=()=>{
     results.innerHTML=managementSettingsResults(input.value);
@@ -1350,7 +1378,7 @@ function bindManagementSettingsSearch(section){
   };
   input.onkeydown=event=>{if(event.key==='Enter'){event.preventDefault();results.querySelector('[data-setting-field]')?.click();}};
   back.onclick=()=>navigate('settings');
-  highlight(layout.dataset.settingTarget,true);
+  if(!highlight(layout.dataset.settingTarget,true)&&section==='product-info')$('settings-about-heading')?.focus({preventScroll:true});
 }
 function bindSettings(){
   const group=managementSettingsGroup();

@@ -163,7 +163,7 @@ function readRoute(){
     collection_id:/^[1-9]\d{0,18}$/.test(p.get('collection_id')||'')?p.get('collection_id'):'',
     include_replies:p.get('include_replies')==='1',
     kind,...media,has_note:['true','1'].includes(p.get('has_note')),
-    date_from:p.get('date_from')||'',date_to:p.get('date_to')||'',section:['accounts','updates','connections','about','capture','schedule','ai','scriptcat','storage','appearance'].includes(p.get('section'))?p.get('section'):'account',
+    date_from:p.get('date_from')||'',date_to:p.get('date_to')||'',section:['accounts','updates','connections','about','capture','schedule','ai','scriptcat','storage','appearance','product-info'].includes(p.get('section'))?p.get('section'):'account',
     group:p.get('group')||'',query:p.get('settings_q')||p.get('query')||'',featured:p.get('featured')==='1',
     order:Object.hasOwn(feedOrders,p.get('order'))?p.get('order'):'random',plan_order:['featured','next','name'].includes(p.get('plan_order'))?p.get('plan_order'):'featured',
     offset:Number.isSafeInteger(offset)&&offset>=0?offset:0,...profile};

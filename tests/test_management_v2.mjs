@@ -47,10 +47,10 @@ test('体积可读，零值和非数字不显示 NaN', () => {
     ['0 B', '1023 B', '1.5 KB', '428 MB', '0 B', '0 B']);
 });
 
-test('七组设置和中英文关键词可直达真实字段与旧链接', () => {
+test('八组设置和中英文关键词可直达真实字段与旧链接', () => {
   const m=management();
   const index=m.context.window.XArchiveManagement.getSettingsSearchIndex();
-  assert.deepEqual([...new Set(index.map(row=>row.group))],['accounts','capture','schedule','ai','scriptcat','storage','appearance']);
+  assert.deepEqual([...new Set(index.map(row=>row.group))],['accounts','capture','schedule','ai','scriptcat','storage','appearance','product-info']);
   for(const [query,group,field] of [['COOKIE','accounts','cookies'],['代理','capture','proxy'],['Webhook','ai','analysis-connections'],['热备','storage','management-backups'],['去重','storage','management-maintenance'],['深色','appearance','settings-theme']]) {
     const hits=m.run(`managementSettingsMatches(${JSON.stringify(query)})`);
     assert.ok(hits.some(row=>row.group===group&&row.field===field),query);
