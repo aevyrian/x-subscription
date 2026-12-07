@@ -22,6 +22,8 @@ MAX_COOKIE_LENGTH = 100_000
 MAX_PRIORITY = 2**31 - 1
 SHARED_COOLDOWN_KEY = 'x_shared_rate_limit_until'
 PROBE_RETRY_AFTER = 900
+# A 401 still needs a fresh cookie, but it must never lock the queue forever: retry after an hour.
+AUTH_RETRY_AFTER = 3600
 COOKIE_OCTETS = re.compile(r'[\x21\x23-\x2b\x2d-\x3a\x3c-\x5b\x5d-\x7e]+')
 HANDLE = re.compile(r'[A-Za-z0-9_]{1,15}')
 AUTH_ERRORS = ('auth_failed', 'auth_expired', 'unauthorized', 'forbidden')
@@ -187,9 +189,10 @@ def _credentials(row, cookies):
 
 def _replace_cookies(db, account_id, cookies, now):
     changed = db.execute('''UPDATE x_accounts SET cookies_json=?, auth_state=?, last_error='', screen_name=NULL,
-                            last_ok_at=NULL, consecutive_failures=0, credential_revision=credential_revision+1,
-                            updated=? WHERE id=?''',
-                         (json.dumps(cookies), 'unknown' if cookies else 'unconfigured', now, account_id)).rowcount
+                            last_ok_at=NULL, consecutive_failures=0,
+                            cooldown_until=CASE WHEN auth_state='invalid' THEN 0 ELSE cooldown_until END,
+                            credential_revision=credential_revision+1, updated=? WHERE id=?''',
+                         (json.dumps(cookies), 'ok' if cookies else 'unconfigured', now, account_id)).rowcount
     if not changed:
         raise AccountNotFound('X 账号不存在')
     # The old settings API and old engine can still read the primary account during rollout.
@@ -264,6 +267,15 @@ class AccountPool:
                               priority=COALESCE(?,priority),
                               consecutive_failures=CASE WHEN ? THEN 0 ELSE consecutive_failures END,
                               updated=? WHERE id=?''', (label, enabled, priority, clear_local_backoff, now, account_id))
+                if clear_local_backoff:
+                    # Reset is an explicit recovery: clear auth/risk failures so the account is retried again,
+                    # while rate-limit cooldowns keep protecting the upstream.
+                    db.execute('''UPDATE x_accounts SET last_error='',
+                                  cooldown_until=CASE WHEN auth_state='invalid' THEN 0 ELSE cooldown_until END,
+                                  auth_state=CASE WHEN auth_state='invalid' THEN
+                                              CASE WHEN cookies_json='{}' THEN 'unconfigured' ELSE 'ok' END
+                                          ELSE auth_state END
+                                  WHERE id=?''', (account_id,))
             return _public(_account(db, account_id))
 
     def delete_account(self, account_id):
@@ -301,13 +313,12 @@ class AccountPool:
                     reasons.add('disabled')
                 elif not cookies:
                     reasons.add('unconfigured')
-                elif row['auth_state'] == 'invalid':
-                    reasons.add('invalid')
                 elif max(shared, row['cooldown_until']) > now:
+                    # Cooldown covers both rate limits and auth/risk failures; the account is probed again once it ends.
                     reasons.add('cooldown')
                 else:
                     return _credentials(row, cookies), None
-            return None, next((reason for reason in ('cooldown', 'invalid', 'disabled') if reason in reasons), 'unconfigured')
+            return None, next((reason for reason in ('cooldown', 'disabled') if reason in reasons), 'unconfigured')
 
     def record_rate_limit(self, account_id, credential_revision, retry_after, *, scope='account', now=None, db=None):
         now = time.time() if now is None else now
@@ -328,11 +339,16 @@ class AccountPool:
 
     def record_auth_failure(self, account_id, credential_revision, reason='auth_failed', *, auth_version=None, db=None):
         code = reason if reason in AUTH_ERRORS else 'auth_failed'
+        now = time.time()
+        # 403/risk-control and 401 both cool down, so the pool probes again later instead of banning the account.
+        delay = PROBE_RETRY_AFTER if code == 'forbidden' else AUTH_RETRY_AFTER
         with (self.store.connect() if db is None else nullcontext(db)) as db:
-            return bool(db.execute('''UPDATE x_accounts SET auth_state='invalid',last_error=?,auth_version=auth_version+1,
+            return bool(db.execute('''UPDATE x_accounts SET auth_state='invalid',last_error=?,
+                             cooldown_until=MAX(cooldown_until,?),auth_version=auth_version+1,
                              consecutive_failures=consecutive_failures+1,updated=? WHERE id=? AND credential_revision=?
                              AND (? IS NULL OR auth_version=?)''',
-                                   (code, time.time(), account_id, credential_revision, auth_version, auth_version)).rowcount)
+                                   (code, now + delay, now, account_id, credential_revision,
+                                    auth_version, auth_version)).rowcount)
 
     def record_success(self, account_id, credential_revision, screen_name=None, *, auth_version=None, db=None):
         with (self.store.connect() if db is None else nullcontext(db)) as db:
@@ -345,6 +361,7 @@ class AccountPool:
             name = _public_handle(screen_name, _cookies(_decode(row['cookies_json'])), _setting(db, 'x_proxy'))
             now = time.time()
             db.execute('''UPDATE x_accounts SET auth_state='ok',last_error='',consecutive_failures=0,last_ok_at=?,
+                          cooldown_until=CASE WHEN auth_state='invalid' THEN 0 ELSE cooldown_until END,
                           auth_version=auth_version+(auth_state='invalid'),
                           screen_name=CASE WHEN ? THEN ? ELSE screen_name END,updated=? WHERE id=? AND credential_revision=?''',
                        (now, screen_name is not None, name, now, account_id, credential_revision))
@@ -358,7 +375,8 @@ class AccountPool:
             shared = _deadline(_setting(db, SHARED_COOLDOWN_KEY))
             if shared > now:
                 return shared
-            rows = db.execute("SELECT cookies_json,cooldown_until FROM x_accounts WHERE enabled=1 AND auth_state!='invalid'")
+            # Invalid accounts count: the UI must show the same deadline the dispatcher honours.
+            rows = db.execute("SELECT cookies_json,cooldown_until FROM x_accounts WHERE enabled=1")
             first = min((row['cooldown_until'] for row in rows if _cookies(_decode(row['cookies_json']))), default=0)
             return first if first > now else 0
 
@@ -366,7 +384,12 @@ class AccountPool:
         with self.store.connect() as db:
             db.execute('BEGIN')
             row = _account(db, account_id)
-            until = max(row['cooldown_until'], _deadline(_setting(db, SHARED_COOLDOWN_KEY)))
+            now = time.time()
+            shared = _deadline(_setting(db, SHARED_COOLDOWN_KEY))
+            # An explicit retest/reset must be able to recover an auth-invalid account; only shared limits still gate it.
+            until = shared if shared > now else row['cooldown_until']
+            if shared <= now and row['auth_state'] == 'invalid':
+                until = 0
             return row, _cookies(_decode(row['cookies_json'])), _setting(db, 'x_proxy') or None, until
 
 
@@ -465,7 +488,8 @@ def register_account_routes(app, pool, admin, probe_fn, *, probe_slots=None):
                 if pool.record_rate_limit(account_id, revision, PROBE_RETRY_AFTER):
                     return _cooling(PROBE_RETRY_AFTER)
             elif status in (401, 403):
-                if pool.record_auth_failure(account_id, revision, auth_version=row['auth_version']):
+                reason = 'forbidden' if status == 403 else 'unauthorized'
+                if pool.record_auth_failure(account_id, revision, reason, auth_version=row['auth_version']):
                     raise HTTPException(400, 'X 登录未通过，请检查 Cookie 或账号状态')
             elif status == 200 and isinstance(name, str) and HANDLE.fullmatch(name):
                 public_name = _public_handle(name, cookies, proxy)

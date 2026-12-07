@@ -670,7 +670,7 @@ def create_app(data_dir=None, run_worker=True, runner=None):
                 db.execute('INSERT INTO settings VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value', (key, json.dumps(value)))
             if cookies is not None:
                 account_pool.sync_primary_cookies(db, cookies)
-                db.execute("DELETE FROM settings WHERE key='x_rate_limit_until'")
+                db.execute("DELETE FROM settings WHERE key IN ('x_rate_limit_until','x_shared_rate_limit_until')")
                 db.execute("""UPDATE tasks SET cooldown_until=0,cooldown_scope='',cooldown_reason='',next_run=MIN(next_run,?)
                               WHERE cooldown_scope='shared' AND account_id IS NULL""", (time.time(),))
         if cookies is not None:

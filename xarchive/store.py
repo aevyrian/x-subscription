@@ -1,4 +1,5 @@
 import json
+import math
 import os
 import re
 import sqlite3
@@ -27,6 +28,15 @@ FAST_TASK_SQL = """source!='scheduled' AND (task_kind IN ('single','incremental'
                     OR (task_kind='legacy' AND post_id IS NOT NULL))"""
 PROFILE_CHANNELS = {'posts': ('full', 'tweets'), 'media': ('media', 'media'),
                     'replies': ('replies', 'with_replies')}
+BLOCKED_MESSAGES = {
+    'unconfigured': '尚未填写可用的 X Cookie，请在设置中填写后重试',
+    'disabled': 'X 账号已停用，请启用账号后重试',
+    'cooldown': 'X 账号登录失效、受限或处于冷却中，请更新 Cookie，或在设置中重测重置',
+}
+
+
+def blocked_message(reason):
+    return BLOCKED_MESSAGES.get(reason, 'X 账号登录失效或受限，请更新 Cookie 后重试')
 
 
 def task_lane(task):
@@ -355,8 +365,15 @@ class Store:
 
     @staticmethod
     def _cooldown_until(db):
-        row = db.execute("SELECT value FROM settings WHERE key='x_rate_limit_until'").fetchone()
-        return float(json.loads(row['value'])) if row else 0
+        values = []
+        for row in db.execute("SELECT value FROM settings WHERE key IN ('x_rate_limit_until','x_shared_rate_limit_until')"):
+            try:
+                value = float(json.loads(row['value']))
+            except (TypeError, ValueError, OverflowError):
+                continue
+            if value > 0 and math.isfinite(value):
+                values.append(value)
+        return max(values, default=0)
 
     @staticmethod
     def _cookie_revision(db):
@@ -596,18 +613,27 @@ class Store:
                                  f' ORDER BY {priority},next_run,created' + (' LIMIT 1' if pool is None else ''), args)
             row = credentials = None
             available = {}
+            blocked = None
             for candidate in matches:
                 if pool is not None:
                     preferred = candidate['account_id'] or None
                     if preferred not in available:
-                        available[preferred] = pool.select_account(preferred, now, db=db)[0]
-                    credentials = available[preferred]
+                        available[preferred] = pool.select_account(preferred, now, db=db)
+                    credentials, reason = available[preferred]
                     if credentials is None:
+                        # Remember the first silently unservable task so it can carry a visible reason.
+                        if blocked is None and not candidate['error']:
+                            blocked = (candidate['id'], reason)
                         continue
                 row = candidate
                 break
             matches.close()
             if not row:
+                if blocked is not None:
+                    identifier, reason = blocked
+                    db.execute("""UPDATE tasks SET status='retry',error=?
+                                  WHERE id=? AND status IN ('queued','retry')""",
+                               (blocked_message(reason), identifier))
                 return None
             repair = db.execute('SELECT 1 FROM task_repair_targets WHERE task_id=? AND outcome IS NULL',
                                 (row['id'],)).fetchone()

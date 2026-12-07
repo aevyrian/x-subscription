@@ -154,7 +154,7 @@ class RepairAndAccountsTests(unittest.TestCase):
         self.assertEqual(self.pool.list_accounts(), before)
         self.assertEqual(self.pool.effective_cooldown_until(), 0)
         self.store.finish(current, pool=self.pool, error='auth', auth_reason='forbidden')
-        self.assertEqual(self.pool.select_account(account['id']), (None, 'invalid'))
+        self.assertEqual(self.pool.select_account(account['id']), (None, 'cooldown'))
 
     def test_stale_pooled_limit_is_revision_scoped_and_preserves_task_and_auth_state(self):
         cases = (('cancelled', 'account', False), ('deleted', 'shared', False),
@@ -181,11 +181,14 @@ class RepairAndAccountsTests(unittest.TestCase):
                 self.store.finish(old, pool=self.pool, error='limit', retry_after=600, cooldown_scope=scope)
                 self.assertEqual(self.store.query('SELECT * FROM tasks WHERE id=?', (task['id'],)), before)
                 live = next(row for row in self.pool.list_accounts() if row['id'] == account['id'])
-                self.assertEqual(live['auth_state'], 'unknown' if rotated else 'invalid')
+                self.assertEqual(live['auth_state'], 'ok' if rotated else 'invalid')
                 self.assertEqual(live['last_error'], '' if rotated else 'forbidden')
                 now = time.time()
-                if rotated or scope == 'task':
+                if rotated:
                     self.assertEqual(live['cooldown_until'], 0)
+                elif scope == 'task':
+                    # The independent auth/risk cooldown still applies; a task-scoped limit must not clear it.
+                    self.assertGreater(live['cooldown_until'], now)
                 else:
                     self.assertGreater(live['cooldown_until'], now + 590)
                 if scope == 'shared' and not rotated:
@@ -201,7 +204,7 @@ class RepairAndAccountsTests(unittest.TestCase):
         early, late = (self.store.claim(pool=self.pool) for _ in range(2))
         self.store.finish(early, pool=self.pool, error='auth', auth_reason='unauthorized')
         self.store.finish(late, pool=self.pool, result=(1, 1))
-        self.assertEqual(self.pool.select_account(account['id']), (None, 'invalid'))
+        self.assertEqual(self.pool.select_account(account['id']), (None, 'cooldown'))
         version = self.pool._probe_context(account['id'])[0]['auth_version']
         self.assertTrue(self.pool.record_success(account['id'], account['credential_revision'], 'alice',
                                                  auth_version=version))

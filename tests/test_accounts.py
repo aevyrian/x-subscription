@@ -212,17 +212,48 @@ class AccountPoolTests(unittest.TestCase):
         invalid = self.pool.list_accounts()[1]
         self.assertEqual((invalid['auth_state'], invalid['last_error'], invalid['consecutive_failures']),
                          ('invalid', 'auth_failed', 1))
-        self.assertEqual(self.pool.select_account(identifier, now=200), (None, 'invalid'))
+        self.assertEqual(self.pool.select_account(identifier, now=200), (None, 'cooldown'))
         reset = self.pool.update_account(identifier, clear_local_backoff=True)
-        self.assertEqual((reset['auth_state'], reset['consecutive_failures'], reset['cooldown_until']), ('invalid', 0, 130))
+        self.assertEqual((reset['auth_state'], reset['consecutive_failures'], reset['cooldown_until']), ('ok', 0, 0))
         fresh = self.pool.update_account(identifier, cookies_raw='auth_token=replacement')
         self.assertEqual((fresh['credential_revision'], fresh['auth_state'], fresh['last_error'], fresh['cooldown_until']),
-                         (old + 1, 'unknown', '', 130))
+                         (old + 1, 'ok', '', 0))
         self.assertFalse(self.pool.record_rate_limit(identifier, old, 999, scope='shared', now=100))
         self.assertFalse(self.pool.record_auth_failure(identifier, old))
         self.assertFalse(self.pool.record_success(identifier, old, 'old_account'))
         self.assertEqual(self.pool.list_accounts()[1], fresh)
         self.assertEqual(self.pool.effective_cooldown_until(now=130), 0)
+
+    def test_forbidden_and_401_accounts_recover_after_their_cooldown(self):
+        account = self.pool.create_account('副账号', COOKIE)
+        identifier, revision = account['id'], account['credential_revision']
+        now = time.time()
+        self.assertTrue(self.pool.record_auth_failure(identifier, revision, 'forbidden'))
+        blocked = self.pool.list_accounts()[1]
+        self.assertEqual((blocked['auth_state'], blocked['last_error']), ('invalid', 'forbidden'))
+        self.assertEqual(self.pool.select_account(identifier, now=now + 60), (None, 'cooldown'))
+        recovered, reason = self.pool.select_account(identifier, now=now + 901)
+        self.assertIsNone(reason)
+        self.assertEqual(recovered['account_id'], identifier)
+        self.assertTrue(self.pool.record_auth_failure(identifier, revision, 'unauthorized'))
+        self.assertEqual(self.pool.select_account(identifier, now=now + 901), (None, 'cooldown'))
+        self.assertEqual(self.pool.select_account(identifier, now=now + 3601)[0]['account_id'], identifier)
+
+    def test_cookie_save_and_reset_force_auth_recovery_but_keep_rate_limits(self):
+        account = self.pool.create_account('副账号', COOKIE)
+        identifier, revision = account['id'], account['credential_revision']
+        self.pool.record_auth_failure(identifier, revision, 'forbidden')
+        saved = self.pool.update_account(identifier, cookies_raw='auth_token=replacement')
+        self.assertEqual((saved['auth_state'], saved['last_error'], saved['cooldown_until']), ('ok', '', 0))
+        self.assertIsNone(self.pool.select_account(identifier)[1])
+        limited = self.pool.create_account('限流账号', COOKIE)
+        self.pool.record_rate_limit(limited['id'], limited['credential_revision'], 600)
+        cleared = self.pool.update_account(limited['id'], clear_local_backoff=True)
+        self.assertGreater(cleared['cooldown_until'], time.time())
+        self.pool.record_auth_failure(identifier, saved['credential_revision'], 'unauthorized')
+        reset = self.pool.update_account(identifier, clear_local_backoff=True)
+        self.assertEqual((reset['auth_state'], reset['last_error'], reset['cooldown_until']), ('ok', '', 0))
+        self.assertIsNone(self.pool.select_account(identifier)[1])
 
     def test_selection_prefers_recent_success_only_after_priority_and_failures(self):
         first = self.pool.create_account('甲', 'auth_token=alpha', priority=25)
@@ -234,6 +265,51 @@ class AccountPoolTests(unittest.TestCase):
         self.assertEqual(self.pool.select_account()[0]['account_id'], second['id'])
         self.pool.update_account(first['id'], priority=24)
         self.assertEqual(self.pool.select_account()[0]['account_id'], first['id'])
+
+
+class BlockedQueueTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.store = Store(directory.name)
+        with self.store.connect() as db:
+            init_schema(db)
+        self.pool = AccountPool(self.store)
+
+    def task(self, user='alice'):
+        task, _ = self.store.submit(f'https://x.com/{user}/status/1', source='website')
+        return task
+
+    def test_unusable_account_surfaces_reason_instead_of_silent_queue(self):
+        task = self.task()
+        self.assertIsNone(self.store.claim(lane='fast', pool=self.pool))
+        row = self.store.query('SELECT status,error,attempts,next_run FROM tasks WHERE id=?', (task['id'],))[0]
+        self.assertEqual((row['status'], row['attempts']), ('retry', 0))
+        self.assertIn('Cookie', row['error'])
+        with self.store.connect() as db:
+            self.pool.sync_primary_cookies(db, {'auth_token': 'fixture-token'})
+        self.assertIsNotNone(self.store.claim(lane='fast', pool=self.pool))
+
+    def test_blocked_rows_are_not_rewritten_on_every_poll(self):
+        self.task('alice')
+        self.task('bob')
+        self.assertIsNone(self.store.claim(lane='fast', pool=self.pool))
+        self.assertIsNone(self.store.claim(lane='fast', pool=self.pool))
+        before = self.store.query('SELECT id,status,error,next_run FROM tasks ORDER BY id')
+        for _ in range(3):
+            self.assertIsNone(self.store.claim(lane='fast', pool=self.pool))
+        self.assertEqual(self.store.query('SELECT id,status,error,next_run FROM tasks ORDER BY id'), before)
+
+    def test_cooldown_reader_unifies_legacy_and_shared_keys(self):
+        self.store.set_setting('x_rate_limit_until', 100)
+        with self.store.connect() as db:
+            self.assertEqual(self.store._cooldown_until(db), 100)
+        self.store.set_setting('x_shared_rate_limit_until', 200)
+        with self.store.connect() as db:
+            self.assertEqual(self.store._cooldown_until(db), 200)
+        self.store.set_setting('x_rate_limit_until', 0)
+        with self.store.connect() as db:
+            self.assertEqual(self.store._cooldown_until(db), 200)
 
 
 class AccountRouteTests(unittest.TestCase):
@@ -390,7 +466,7 @@ class AccountRouteTests(unittest.TestCase):
             self.assertEqual(response.status_code, expected)
             self.assert_unexposed(response)
         info = self.pool.list_accounts()[1]
-        self.assertEqual((info['auth_state'], info['last_error']), ('invalid', 'auth_failed'))
+        self.assertEqual((info['auth_state'], info['last_error']), ('invalid', 'unauthorized'))
         self.probe_result = (200, 'recovered')
         self.assertEqual(self.client.post(path).json()['screen_name'], 'recovered')
 
@@ -406,7 +482,7 @@ class AccountRouteTests(unittest.TestCase):
         self.assertEqual(response.status_code, 409)
         self.assert_unexposed(response)
         row = self.pool.list_accounts()[1]
-        self.assertEqual((row['screen_name'], row['last_ok_at'], row['auth_state']), (None, None, 'unknown'))
+        self.assertEqual((row['screen_name'], row['last_ok_at'], row['auth_state']), (None, None, 'ok'))
 
 
 if __name__ == '__main__':

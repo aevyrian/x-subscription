@@ -222,7 +222,7 @@ class BreakthroughIntegrationTests(unittest.TestCase):
 
         with patch('xarchive.engine.subprocess.Popen', side_effect=stale_failure):
             self.assertTrue(worker.run_one('fast'))
-        self.assertEqual(pool.list_accounts()[0]['auth_state'], 'unknown')
+        self.assertEqual(pool.list_accounts()[0]['auth_state'], 'ok')
         self.store.execute('UPDATE tasks SET next_run=0 WHERE id=?', (task['id'],))
         with patch('xarchive.engine.subprocess.Popen', return_value=result(event)):
             self.assertTrue(worker.run_one('fast'))
