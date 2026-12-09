@@ -114,6 +114,19 @@ class SchedulingTests(unittest.TestCase):
         self.assertIsNone(self.store.claim(moment(2028, 1, 3, 7, 59)))
         self.assertEqual(self.store.claim(moment(2028, 1, 3, 8, 0))['id'], automatic['id'])
 
+    def test_subscription_history_starts_at_night_while_scheduled_waits(self):
+        subscription, _ = self.store.subscribe('nightowl', 'once')
+        background, _ = self.store.submit('background', source='scheduled')
+        self.store.execute('UPDATE tasks SET next_run=0')
+        night = moment(2028, 1, 2, 1, 30)
+        claimed = self.store.claim(lane='slow', timestamp=night)
+        self.assertEqual((claimed['id'], claimed['source'], claimed['task_kind']),
+                         (subscription['id'], 'subscription', 'history'))
+        self.store.finish(claimed)
+        self.assertIsNone(self.store.claim(lane='slow', timestamp=night))
+        self.assertEqual(self.store.claim(lane='slow', timestamp=moment(2028, 1, 2, 9))['id'],
+                         background['id'])
+
     def test_automatic_retry_after_close_moves_to_work_window(self):
         now = moment(2028, 1, 2, 17, 55)
         self.store.submit('automatic', source='scheduled')

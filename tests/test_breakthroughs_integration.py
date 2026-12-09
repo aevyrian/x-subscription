@@ -115,16 +115,18 @@ class BreakthroughIntegrationTests(unittest.TestCase):
                 release_alice.set()
                 worker.stop()
 
-    def test_lane_priority_and_daytime_window(self):
+    def test_lane_priority_and_history_tasks_claim_around_the_clock(self):
         slow, _ = self.store.subscribe('alice', 'once')
         self.store.submit('alice', source='update')
         single, _ = self.store.submit('https://x.com/bob/status/2')
         night = datetime(2030, 1, 2, 2, tzinfo=LOCAL_TIME).timestamp()
-        noon = night + 10 * 3600
         self.assertIn('account_id', self.store.query('SELECT * FROM tasks LIMIT 1')[0])
-        self.assertIsNone(self.store.claim(lane='slow', timestamp=night))
         self.assertEqual(self.store.claim(lane='fast', timestamp=night)['id'], single['id'])
-        self.assertEqual(Store(self.store.root).claim(lane='slow', timestamp=noon)['id'], slow['id'])
+        claimed = Store(self.store.root).claim(lane='slow', timestamp=night)
+        self.assertEqual((claimed['id'], claimed['source'], claimed['task_kind']),
+                         (slow['id'], 'subscription', 'history'))
+        self.store.finish(claimed)
+        self.assertIsNone(self.store.claim(lane='slow', timestamp=night))
 
     def test_deletion_waits_for_both_lanes_when_post_uses_an_alias_folder(self):
         old = self.media(user='alice')

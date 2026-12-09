@@ -588,8 +588,9 @@ class Store:
         if lane not in (None, 'fast', 'slow'):
             raise ValueError('无效的下载通道')
         now = time.time() if timestamp is None else timestamp
-        if lane == 'slow' and not in_update_window(now):
-            return None
+        # Manual submissions and user subscriptions must start on demand around the
+        # clock. Only scheduled background refreshes are confined to the update
+        # window, through the automatic_allowed filter below.
         with self.connect() as db:
             db.execute('BEGIN IMMEDIATE')
             if self._cooldown_until(db) > now:
