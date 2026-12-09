@@ -6,8 +6,12 @@ const staticRoot = new URL('../xarchive/static/', import.meta.url);
 const markup = fs.readFileSync(new URL('index.html', staticRoot), 'utf8');
 const scriptNames = Array.from(markup.matchAll(/<script\s+src="\/static\/([\w.-]+\.js)(?:\?[^"]*)?"\s+defer>/g), match => match[1]);
 assert.deepEqual(scriptNames, ['viewer.js','video_player.js','feed.js','profile.js','export_studio.js','management.js','queue.js','app.js']);
-assert.match(markup, /<div id="queue-anchor"[^>]*>\s*<button[^>]*id="queue-trigger"[^>]*aria-controls="xa-queue-drawer"[^>]*>[^\n]*id="queue-badge"/);
+assert.match(markup, /<div id="queue-anchor"[^>]*>[^]*?<button[^>]*id="rail-more"[^]*?<div id="settings-menu"[^>]*>[^]*?<button[^>]*id="queue-trigger"[^>]*data-action="open-queue"[^>]*aria-controls="xa-queue-drawer"[^>]*>[^\n]*下载队列<\/button>/);
 assert.doesNotMatch(markup.match(/<button[^>]*id="queue-trigger"[^>]*>/)?.[0] || '', /data-nav=/);
+assert.match(markup, /data-nav="tasks" aria-label="下载"[^>]*>[^\n]*<span class="x-nav-label">下载<\/span><\/button>/);
+assert.match(markup, /data-nav="exports" aria-label="导出"[^>]*>[^\n]*<span class="x-nav-label">导出<\/span><\/button>/);
+assert.match(markup, /<dialog id="mobile-nav-menu"[^]*?data-nav="tasks"><span[^>]*><\/span>下载<\/button>\s*<button[^>]*data-nav="exports"><span[^>]*><\/span>导出<\/button>/);
+assert.doesNotMatch(markup, /\bid="(?:queue-badge|rail-task-count|mobile-task-count)"/);
 const staticVersions = Array.from(markup.matchAll(/\b(?:href|src)\s*=\s*(["'])(\/static\/[^"']+)\1/g),
   ([,,url]) => new URL(url, staticRoot).searchParams.get('v'));
 assert.ok(staticVersions.length && /^\d{8}(?:v|-x)\d+$/.test(staticVersions[0]));
@@ -23,6 +27,7 @@ const fixture = [
 function harness(saved, denied=false) {
   const nodes = new Map(), values = new Map([['shicun.downloadLayout',saved]]), calls = [], intervals=[],listeners=new Map(),timers=new Map();let serial=0;
   const element = (dataset={}) => ({dataset,hidden:false,value:'',open:false,textContent:'',innerHTML:'',focus(){this.focused=true;},
+    append(child){child.parentElement=this;}, insertBefore(child){this.append(child);}, before(child){child.parentElement=this.parentElement;},
     querySelector:selector=>node(selector),querySelectorAll:()=>[],addEventListener(){},
     classList:{items:new Set(),toggle(name,on){if(on)this.items.add(name);else this.items.delete(name);},contains(name){return this.items.has(name);}},
     setAttribute(name,value){this[name]=value;},showModal(){this.open=true;},close(){this.open=false;}});
@@ -89,17 +94,19 @@ assert.match(navigation.node('content').innerHTML,/暂时无法读取设置/,'A 
 assert.match(navigation.node('content').innerHTML,/暂时离线/);
 
 const integration=harness();
-integration.run(`window.xarchiveQueue={init(hooks){queueHooks=hooks;},toggleDrawer(){queueToggles++;}};queueHooks=null;queueToggles=0;`);
+integration.run(`window.xarchiveQueue={init(hooks){queueHooks=hooks;},openDrawer(opener){queueOpeners.push(opener);return Promise.resolve();}};queueHooks=null;queueOpeners=[];`);
 await integration.run('enter()');
 assert.equal(await integration.run(`typeof queueHooks.onTasksChanged`),'function');
-integration.run(`state={view:'favorites'};location.search='?view=favorites';$('queue-trigger').onclick();`);
-assert.equal(integration.run('queueToggles'),1,'The top-bar trigger opens quick view without navigation');
+await integration.run(`state={view:'favorites'};location.search='?view=favorites';action({dataset:{action:'open-queue'}});`);
+assert.equal(integration.run("queueOpeners[0]===$('rail-more')"),true,'The left-side menu opens quick view and restores focus to its trigger');
 assert.equal(integration.context.location.search,'?view=favorites');
 await integration.run(`queueHooks.openTasks('confirmation')`);
 assert.equal(integration.context.location.search,'?view=tasks');
 assert.equal(integration.run('taskFilter'),'confirmation');
-integration.run(`location.search='?view=tasks&offset=50';$('queue-trigger').onclick();queueHooks.openTasks('active');`);
-assert.equal(integration.run('queueToggles'),2,'Quick view is available on the full download page too');
+await integration.run(`location.search='?view=tasks&offset=50';$('mobile-nav-menu').showModal();action({dataset:{action:'open-queue'}});`);
+assert.equal(integration.run("queueOpeners[1]===$('mobile-more')"),true,'The mobile menu remains the focus target on the download page');
+assert.equal(integration.node('mobile-nav-menu').open,false);
+await integration.run("queueHooks.openTasks('active')");
 assert.equal(integration.context.location.search,'?view=tasks&offset=50');
 assert.equal(integration.node('main-content').focused,true,'The full center link returns focus without a duplicate navigation');
 integration.run(`pollTasksView=async()=>{calls.push({path:'task-poll'});};`);
@@ -448,7 +455,8 @@ overview.run(`state={view:'archive',order:'timeline'};
 await overview.intervals[0]();
 assert.deepEqual(overview.calls.map(call=>call.path),['/stats'],'Periodic overview must not request full blogger summaries');
 assert.equal(overview.run('overviewData.featured_bloggers[0].display_name'),'NASA');
-assert.equal(overview.node('queue-badge').textContent,1);
+assert.equal(overview.run('overviewData.active_tasks'),1);
+for(const id of ['queue-badge','rail-task-count','mobile-task-count'])assert.equal(overview.node(id).textContent,'');
 
 const history=harness();
 history.run(`pendingTask={...fixture[1],id:'history-id',status:'awaiting_confirmation',task_kind:'history',total_posts:null,media_posts:1001,media_complete:false};taskItems=[pendingTask];taskFilter='all';taskQuery='';`);

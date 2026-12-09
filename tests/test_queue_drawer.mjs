@@ -117,7 +117,7 @@ function fixture({ stats, tasks, api, refreshArchive, mobile = true, rail = fals
   }
   const viewport = events({ matches: mobile });
   const window = events({ location: { search: '' }, matchMedia(query) {
-    assert.equal(query, '(max-width: 660px)');
+    assert.equal(query, '(width < 768px)');
     return viewport;
   } });
   const calls = [], statsSeen = [], taskChanges = [], opened = [], timers = new Map();
@@ -192,7 +192,19 @@ test('右栏在空闲启动也加载七态 DTO，动作、冷却与进度采用�
   assert.equal(f.queue.taskView(task('known','running',{progress:3,progress_total:10})).progress.percent,30);
 });
 
-test('桌面浮层锚在顶栏，手机切回底部且保持同一份任务与键盘焦点', async () => {
+test('下载摘要可见头像，处理速度来自同一次运行的新增媒体差值', async () => {
+  let media=2,generation=1;
+  const f=fixture({rail:true,tasks:()=>overview([task('example','running',{started:1,generation,new_media:media})],{active:1})});
+  await f.start();
+  assert.equal(f.byClass('rail-avatar').getAttribute('src'),'/api/v1/avatars/example');
+  assert.equal(f.byClass('rail-rate').hidden,true);
+  media=4;await f.advance(5000);
+  assert.equal(f.byClass('rail-rate').textContent,'24 份/分');
+  generation++;media=7;await f.advance(5000);
+  assert.equal(f.byClass('rail-rate').hidden,true);
+});
+
+test('桌面浮层锚在左栏，手机切回底部且保持同一份任务与键盘焦点', async () => {
   const f = fixture({ mobile: false, tasks: () => overview([task('nasa', 'queued')], { active: 1 }) });
   f.window.location.search = '?view=favorites';
   await f.start();
@@ -236,15 +248,28 @@ test('队列内部点击不关闭，外部指针关闭且不抢回焦点', async
   assert.notEqual(f.document.activeElement, f.desktop);
 });
 
+test('菜单已收起时，队列关闭仍回到打开它的更多按钮', async () => {
+  for (const [mobile,id] of [[false,'rail-more'],[true,'mobile-more']]) {
+    const f = fixture({mobile}), opener = f.document.createElement('button');
+    opener.id = id;
+    f.document.body.append(opener);
+    await f.start();
+    await f.queue.openDrawer(opener);
+    assert.equal(f.document.activeElement,f.byClass('close'));
+    f.document.fire('keydown',{key:'Escape'});
+    assert.equal(f.document.activeElement,opener);
+  }
+});
+
 test('桌面新帖提醒在浮层顶部，刷新后焦点留在仍然可见的控件', async () => {
   let cursor = 'base', newPosts = 0;
   const f = fixture({ mobile: false, stats: () => ({ archive_cursor: cursor, new_posts_since: newPosts }),
     refreshArchive: onArchive => assert.equal(onArchive, true) });
   await f.start();
-  assert.equal(f.desktopLabel.textContent, '下载');
+  assert.equal(f.desktopLabel.textContent, '', '顶栏文案由页面提供，不由队列改写');
   cursor = 'later'; newPosts = 3;
   await f.queue.refresh();
-  assert.match(f.desktopLabel.textContent, /新增 3/);
+  assert.equal(f.desktopLabel.textContent, '', '新帖数量只在浮层提醒中显示');
   await f.queue.openDrawer();
   const reminder = f.byClass('new');
   assert.equal(f.byClass('body').firstChild, reminder);
@@ -266,18 +291,18 @@ test('胶囊按待确认、共享冷却、运行、排队、空闲顺序，等�
   const label = () => f.byClass('label').textContent;
   assert.equal(label(), '2 项待确认');
   assert.equal(f.desktop.dataset.state, 'confirmation');
-  assert.equal(f.desktopLabel.textContent, '待确认 2');
+  assert.equal(f.desktopLabel.textContent, '');
   counts = { active: 3 };
   await f.queue.refresh(true);
   assert.match(label(), /^X 账号限流 · \d\d:\d\d 后恢复$/);
   assert.equal(f.desktop.dataset.state, 'cooldown');
-  assert.match(f.desktopLabel.textContent, /限流/);
+  assert.equal(f.desktopLabel.textContent, '');
   assert.equal(f.byClass('progress').hidden, true);
   cooldown = 0;
   await f.queue.refresh(true);
   assert.match(label(), /正在更新 @nasa · 已处理 12 篇/);
   assert.equal(f.desktop.dataset.state, 'running');
-  assert.match(f.desktopLabel.textContent, /下载中/);
+  assert.equal(f.desktopLabel.textContent, '');
   assert.match(label(), /另有 1 项/);
   assert.equal(f.byClass('progress').hidden, false);
   assert.equal(f.byClass('progress').hasAttribute('value'), false);
@@ -616,9 +641,10 @@ test('下载组件无 HTML 内联样式，样式表包含安全区、降动态�
   assert.match(js, /['"]progress['"]/);
 });
 
-test('CSS 桌面隐藏底部入口并让浮层右对齐，只有手机才显示底部入口', () => {
+test('CSS 将浮层贴在左栏底部，手机队列与底栏使用同一个断点', () => {
   const css = readFileSync(cssFile, 'utf8');
   assert.match(css, /\.xa-queue-root\s*\{\s*display:\s*none/);
-  assert.match(css, /\.xa-queue-anchor\s*>\s*\.xa-queue-drawer\s*\{[^}]*position:\s*absolute[^}]*inset:\s*calc\(100%\s*\+\s*8px\)\s+0\s+auto\s+auto/);
-  assert.match(css, /@media\s*\(max-width:\s*660px\)\s*\{\s*\.xa-queue-anchor\s*\{\s*display:\s*none;\s*\}\s*\.xa-queue-root\s*\{[^}]*position:\s*fixed[^}]*display:\s*grid/);
+  assert.match(css, /\.x-rail-end\s*>\s*:is\(\.xa-queue-drawer,\s*#settings-menu\)\s*\{[^}]*position:\s*fixed[^}]*inset:\s*auto\s+auto\s+max\(56px/);
+  assert.match(css, /@media\s*\(width\s*<\s*768px\)\s*\{\s*\.xa-queue-root\s*\{[^}]*--x-bottom-height[^}]*position:\s*fixed/);
+  assert.match(css, /\.xa-queue-root:has\(> \.xa-queue-drawer:not\(\[hidden\]\)\)\s*\{\s*display:\s*grid/);
 });

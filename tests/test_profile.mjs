@@ -292,9 +292,13 @@ test('博主视频以附件为单位请求游标并把相同筛选交给全屏�
 });
 
 test('返回文案跟随来源，直达回博主目录，未认识的动作交给主壳', async()=>{
-  const app=setup({returnLabel:'计划'});assert.match(await app.render(),/返回计划/);
+  const app=setup({returnLabel:'计划'}),html=await app.render();
+  assert.match(html, /class="profile-title"><h2>/);
+  assert.match(html, /id="profile-tab-bar" class="x-tab-bar"><nav class="profile-tabs"/);
+  assert.doesNotMatch(html, /profile-breadcrumb/);
+  assert.equal(app.context.profileBackLabel(),'返回计划');
   await app.action('back');assert.equal(app.backwards,1);
-  const direct=setup();assert.match(await direct.render(),/返回博主/);
+  const direct=setup();await direct.render();assert.equal(direct.context.profileBackLabel(),'返回博主');
   await direct.action('back');assert.deepEqual(direct.navigations,[['bloggers',{}]]);
   assert.equal(await direct.context.handleProfileAction({dataset:{action:'favorite'}}),false);
 });

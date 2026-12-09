@@ -737,8 +737,7 @@
     const studio = createExportStudio({...options,document});
     let source = studio.getState().context, outputBusy = false, renderedPreview, selectedPort = '', active = true;
     container.classList.add('x-export-studio');
-    container.innerHTML = '<header class="x-section"><h2>AI 导出台</h2><p class="x-muted">用当前归档生成带出处的材料。私人备注和标签默认不包含。</p></header>' +
-      '<form class="x-section x-export-form" data-form><div class="x-field-grid">' +
+    container.innerHTML = '<form class="x-section x-export-form" data-form><p class="x-muted">私人备注和标签默认不包含。</p><div class="x-field-grid">' +
       '<label class="x-field">材料范围<select name="scope"></select></label>' +
       '<label class="x-field" data-author hidden>博主 X 用户名<input name="user" placeholder="@用户名"></label>' +
       '<label class="x-field" data-collection hidden>合集编号<input name="collection_id"></label>' +
@@ -751,8 +750,8 @@
       '<label class="x-check"><input type="checkbox" name="include_notes">包含私人备注</label>' +
       '<label class="x-check"><input type="checkbox" name="include_tags">包含私人标签</label>' +
       '<label class="x-check"><input type="checkbox" name="include_media_meta">包含媒体索引</label></div></form>' +
-      '<section class="x-section x-export-results" aria-label="预览和输出"><h3>导出预览</h3><p data-preview-state class="x-status" role="status"></p>' +
-      '<div data-preview></div><div class="x-actions">' +
+      '<section class="x-section x-export-results" aria-label="导出预览"><h2>导出预览</h2><p data-preview-state class="x-status" role="status"></p>' +
+      '<div data-preview></div></section><section class="x-section x-export-output" aria-label="导出输出"><div class="x-actions">' +
       '<button type="button" data-copy>复制 Markdown</button><button type="button" class="x-primary" data-download>下载所选格式</button>' +
       '<label class="x-field x-inline-field" data-volume-field hidden>分卷<select data-volume></select></label>' +
       '<button type="button" data-copy-volume hidden>复制此卷</button><button type="button" data-download-volume hidden>下载此卷</button></div>' +

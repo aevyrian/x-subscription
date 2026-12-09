@@ -15,7 +15,7 @@ paths.share='M12 15V3m-4 4 4-4 4 4M5 12v8h14v-8';
 Object.assign(paths,{
   monitor:'M3 4h18v13H3zM8 21h8m-4-4v4',sun:'M12 7a5 5 0 1 1 0 10 5 5 0 0 1 0-10zm0-5v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5',
   moon:'M20.9 13.3A9 9 0 0 1 10.7 3.1a9 9 0 1 0 10.2 10.2z',list:'M8 6h13M8 12h13M8 18h13M3 6h.1M3 12h.1M3 18h.1',
-  grid:'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',filter:'M3 6h18M6 12h12m-9 6h6',
+  grid:'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',filter:'M3 6h18M6 12h12m-9 6h6',back:'M20 12H4m7-7-7 7 7 7',
   sliders:'M3 6h7m4 0h7m-10-3v6M3 12h13m4 0h1m-4-3v6M3 18h4m4 0h10m-13-3v6',
   video:'M3 7a3 3 0 0 1 3-3h12a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3z M10 8l6 4-6 4z',
   sparkle:'M10 2l2.35 5.65L18 10l-5.65 2.35L10 18l-2.35-5.65L2 10l5.65-2.35L10 2z M19 2v5m-2.5-2.5h5M19 15v5m-2.5-2.5h5',
@@ -37,20 +37,16 @@ let feedLoadMode=preference('feedLoadMode')==='pages'?'pages':'infinite';
 function setTheme(value,announce=true){
   const mode=['light','dark'].includes(value)?value:'system',root=document.documentElement;
   if(root?.dataset)root.dataset.theme=mode;
-  $('theme-mode').value=mode;
-  $('rail-theme-mode').value=mode;
-  $('theme-icon').innerHTML=icon({light:'sun',dark:'moon',system:'monitor'}[mode]);
   try{localStorage.setItem('xarchive_theme',mode);}catch{}
   if(announce&&typeof CustomEvent==='function')window.dispatchEvent(new CustomEvent('xarchive:theme-change',{detail:{theme:mode}}));
 }
 let storedTheme;
 try{storedTheme=localStorage.getItem('xarchive_theme');}catch{}
 setTheme(storedTheme||preference('theme')||'light',false);
-$('theme-mode').onchange=$('rail-theme-mode').onchange=event=>setTheme(event.target.value);
 window.addEventListener('xarchive:set-theme',event=>setTheme(event.detail?.theme));
 const feedOrders={random:'随机浏览',timeline:'时间：新到旧',oldest:'时间：旧到新'};
-const labels={archive:'归档首页',videos:'仅视频',images:'图片墙',long_quote:'长文与引用',favorites:'我的书签',bloggers:'博主档案',subscriptions:'订阅计划',tasks:'下载任务',settings:'设置',exports:'AI 导出台'};
-const shortLabels={archive:'归档',videos:'视频',images:'图片墙',long_quote:'长文与引用',favorites:'书签',bloggers:'博主',subscriptions:'计划',tasks:'下载',settings:'设置',exports:'AI 导出台'};
+const labels={archive:'首页',videos:'仅视频',images:'图片墙',long_quote:'长文与引用',favorites:'书签',bloggers:'博主',subscriptions:'订阅',tasks:'下载',settings:'设置',exports:'导出'};
+const shortLabels={archive:'归档',videos:'视频',images:'图片墙',long_quote:'长文与引用',favorites:'书签',bloggers:'博主',subscriptions:'计划',tasks:'下载',settings:'设置',exports:'导出'};
 const cadence={three_days:'每三天一次',weekly:'每七天一次',monthly:'每月一次',quarterly:'每季度一次',yearly:'每年一次',once:'仅下载这一次'};
 const statuses={queued:'排队中',running:'正在下载',retry:'等待重试',awaiting_confirmation:'待确认',succeeded:'已完成',failed:'失败',cancelled:'已取消'};
 let state={},settings={},posts=new Map(),rows=new Map(),editSave,setupRequired=false,toastTimer,renderSequence=0,total=0,routeController;
@@ -82,6 +78,7 @@ function showAuth(setup){
   resetExports();
   overviewData={};commandPopular=null;commandReading=undefined;filterTagCache.clear();profileReturnStack.length=0;
   setupRequired=setup;
+  document.title='拾存 · 私人归档';
   $('startup').hidden=true;
   $('shell').hidden=true;
   $('auth-screen').hidden=false;
@@ -97,6 +94,7 @@ async function enter(){
   $('shell').hidden=false;
   $('password').value='';
   const queue=window.xarchiveQueue;
+  let queueArchiveCursor=0;
   $('shell').classList.toggle('has-queue',Boolean(queue));
   const startQueue=queue?.init({
     api,
@@ -106,28 +104,29 @@ async function enter(){
       taskFilter=filter||'all';return navigate('tasks');
     },
     openBlogger:(user,tab)=>navigate('archive',tab?{user,tab}:{user}),
-    refreshArchive:onArchive=>{
+    refreshArchive:async onArchive=>{
+      const cursor=queueArchiveCursor;
       feedSnapshot=0;
-      return onArchive?route():navigate('archive',{order:'timeline'});
+      const displayed=await (onArchive?route():navigate('archive',{order:'timeline'}));
+      return displayed&&(!cursor||postOrder.some(id=>posts.get(id)?.added===cursor));
     },
     onTasksChanged:()=>{
       if($('shell').hidden||document.hidden)return;
       if(state.view==='tasks'&&typeof pollTasksView==='function')return pollTasksView();
       if(state.user&&state.tab==='downloads'&&typeof pollProfileDownloads==='function')return pollProfileDownloads();
     },
-    onStats:data=>updateOverviewBadges(data)
+    onStats:data=>{
+      queueArchiveCursor=Number(data.archive_cursor)||0;
+      return updateOverview(data);
+    }
   });
   await Promise.all([route(),queue?Promise.resolve(startQueue).catch(handleError):overview().catch(handleError)]);
 }
 let overviewData={};
-async function overview(){return updateOverviewBadges(await api('/stats'));}
-function updateOverviewBadges(data){
+async function overview(){return updateOverview(await api('/stats'));}
+function updateOverview(data){
   overviewData=data;
   const waiting=(Number(data.active_tasks)||0)+(Number(data.confirmation_tasks)||0);
-  for(const id of ['queue-badge','rail-task-count','mobile-task-count']){
-    $(id).textContent=waiting;
-    $(id).hidden=!waiting;
-  }
   const featured=(data.featured_bloggers||[]).filter(b=>/^[A-Za-z0-9_]{1,15}$/.test(b?.user)).slice(0,6);
   const featuredRail=$('rail-featured'),markup=featured.map(b=>`<a class="x-assist-row as-person" href="/?user=${encodeURIComponent(b.user)}" data-profile-link="${esc(b.user)}">${avatar(b.user,b.display_name)}<span><strong>${esc(b.display_name||b.user)}</strong><br><small class="muted">@${esc(b.user)}</small></span></a>`).join('')||'<p class="muted">在博主档案加星标后，会显示在这里。</p>';
   if(featuredRail.dataset.markup!==markup){featuredRail.innerHTML=markup;featuredRail.dataset.markup=markup;}
@@ -137,7 +136,6 @@ function updateOverviewBadges(data){
 const profileTabs=['','all','images','videos','bookmarks','downloads'];
 const archiveViews=['archive','videos','images','long_quote'];
 const archiveView=view=>archiveViews.includes(view)||view==='favorites';
-const homeView=view=>archiveViews.includes(view);
 const tagList=value=>Array.from(new Map(String(value||'').split(/[,，]/).map(v=>v.trim()).filter(Boolean).map(v=>[v.toLowerCase(),v])).values());
 function readRoute(){
   const p=new URLSearchParams(location.search),view=p.get('view')||'archive',offset=Number(p.get('offset'));
@@ -161,10 +159,6 @@ function readRoute(){
 const profileReturnStack=[];
 function archiveScroller(){const main=$('main-content');return typeof main?.scrollTo==='function'?main:window;}
 function archiveScrollTop(){const node=archiveScroller();return node.scrollTop??node.scrollY??0;}
-function moveProfileQueueDock(profile){
-  const root=document.querySelector('.xa-queue-root'),target=profile?$('profile-queue-slot'):document.body;
-  if(root&&target&&root.parentElement!==target)target.append(root);
-}
 function getReturnContext(){
   const context=profileReturnStack[history.state?.profileReturn];
   if(!context)return null;
@@ -248,10 +242,12 @@ function exportContext(){
   return {scope,user,collection_id,post_ids,filters};
 }
 async function route(directoryRows,keepSnapshot=false){
-  const filterSection=$('archive-filters'),main=$('task-controls').parentElement;
-  if(main&&filterSection.parentElement!==main)main.insertBefore(filterSection,$('task-controls'));
-  moveProfileQueueDock(false);
   dismissPopup();
+  const archiveTabs=$('archive-filters'),toolbar=$('feed-toolbar'),applied=$('applied-filters'),taskControls=$('task-controls');
+  // Rescue the shared controls before replacing a profile, which owns their DOM only while active.
+  if(toolbar.parentElement!==archiveTabs)archiveTabs.append(toolbar);
+  if(applied.parentElement!==taskControls.parentElement)taskControls.before(applied);
+  if($('mobile-nav-menu').open)$('mobile-nav-menu').close();
   const next=readRoute(),changingView=next.view!==state.view||next.section!==state.section||next.group!==state.group;
   if(next.view!=='tasks')clearTimeout(taskSearchTimer);
   const profile=typeof renderBloggerProfile==='function'&&
@@ -263,29 +259,44 @@ async function route(directoryRows,keepSnapshot=false){
   routeController?.abort();routeController=new AbortController();const signal=routeController.signal;
   const taskChanged=next.task&&(next.task!==state.task||next.view!==state.view);
   state=next;const sequence=++renderSequence;
-  const title=profile?'博主归档':state.post?'帖子详情':state.q&&archive?'搜索结果':labels[state.view];
+  const showTabs=archive&&archiveViews.includes(state.view)&&!state.post&&(!state.q||state.view!=='archive');
+  const isHome=showTabs&&state.view==='archive';
+  const title=profile?'@'+state.user:archive&&state.post?'帖子详情':state.q&&archive&&state.view==='archive'?'搜索结果':labels[state.view];
   if(changingView||archive||profile)$('content').innerHTML='<p class="loading-state" role="status">正在读取'+title+'…</p>';
   $('shell').classList.toggle('archive-view',archive);
-  $('shell').classList.toggle('home-chrome',archive&&homeView(state.view)&&!state.post&&!state.q);
+  $('shell').classList.toggle('home-chrome',isHome);
+  $('shell').classList.toggle('show-assist',isHome);
+  const assist=document.querySelector('.x-assist-inner');
+  if(assist)assist.hidden=!isHome;
   $('shell').classList.toggle('profile-view',profile);
   $('content').classList.toggle('archive-feed',archive);
+  $('home-mobile-head').hidden=!isHome;
+  $('page-head').hidden=showTabs;
   $('page-title').textContent=title;
+  $('profile-back').hidden=!profile;
+  if(profile)$('profile-back').setAttribute('aria-label',typeof profileBackLabel==='function'?profileBackLabel():'返回博主');
+  $('page-add').hidden=profile||!['bloggers','tasks','subscriptions'].includes(state.view);
+  const bookmarkExport=$('page-export-bookmarks');
+  bookmarkExport.hidden=profile||state.view!=='favorites'||Boolean(state.post);
+  toolbar.hidden=!feed||Boolean(state.post);
+  if(!showTabs&&!profile&&!toolbar.hidden)$('page-head-actions').insertBefore(toolbar,bookmarkExport);
+  document.title=title+' · 拾存';
   $('content').setAttribute('aria-live',feed?'off':'polite');
   $('shell').classList.toggle('settings-view',!profile&&state.view==='settings');
   $('shell').classList.toggle('tasks-view',!profile&&state.view==='tasks');$('shell').classList.toggle('plans-view',!profile&&state.view==='subscriptions');$('task-controls').hidden=profile||state.view!=='tasks';
   if(state.view!=='tasks')$('task-dialog').close();
-  const activeNav=profile?'bloggers':state.view!=='videos'&&homeView(state.view)?'archive':state.view;
-  $('nav-current').textContent=shortLabels[activeNav];
+  const activeNav=profile?'bloggers':state.view!=='videos'&&archiveViews.includes(state.view)?'archive':state.view;
   document.querySelectorAll('[data-nav]').forEach(b=>{
     const current=b.dataset.nav===activeNav;
     b.classList.toggle('active',current);
     b.setAttribute('aria-current',current?'page':'false');
   });
-  filterSection.hidden=!feed||Boolean(state.post);$('pagination').hidden=true;$('feed-page-form').hidden=true;
-  $('archive-tabs').hidden=profile||!homeView(state.view);
+  archiveTabs.hidden=!showTabs;
+  applied.hidden=true;
+  $('pagination').hidden=true;$('feed-page-form').hidden=true;
   $('rail-export-card').hidden=!feed;
   $('more-export-current').hidden=!feed;
-  $('menu-export-current').hidden=!feed;
+  $('mobile-export-current').hidden=!feed;
   document.querySelectorAll('[data-archive-view]').forEach(b=>b.setAttribute('aria-current',b.dataset.archiveView===state.view?'page':'false'));
   const showContext=!profile&&archive&&Boolean(state.q||state.post);
   $('route-context').hidden=!showContext;
@@ -304,7 +315,7 @@ async function route(directoryRows,keepSnapshot=false){
     const context=exportContext(),root=$('exports-studio-root');
     if(window.XArchiveManagement?.openExports)await window.XArchiveManagement.openExports(context);
     else if(window.XArchiveExportStudio?.mount)exportStudio=window.XArchiveExportStudio.mount(root,{context});
-    else root.innerHTML=empty('AI 导出台暂不可用','刷新页面后重试。');
+    else root.innerHTML=empty('导出暂不可用','刷新页面后重试。');
     return sequence===renderSequence&&!signal.aborted;
   }
   let html;
@@ -320,8 +331,10 @@ async function route(directoryRows,keepSnapshot=false){
   if(sequence!==renderSequence||signal.aborted)return false;
   $('content').innerHTML=html;
   if(profile){
-    moveProfileQueueDock(true);
-    $('profile-feed-controls')?.append?.(filterSection);
+    if(feed){
+      $('profile-tab-bar')?.append(toolbar);
+      $('profile-feed-controls')?.append(applied);
+    }
     rememberBlogger(state.user,rows.get(state.user)?.display_name);
     if(typeof afterRenderProfile==='function')await Promise.resolve(afterRenderProfile(sequence,signal)).catch(handleError);
     return sequence===renderSequence&&!signal.aborted;
@@ -396,12 +409,22 @@ async function action(button){
   if(a==='task-clear'){taskFilter='all';taskQuery='';return navigate('tasks');}
   if(a==='task-refresh')return route();
   if(a==='task-select')return showTaskSelection(id);
-  if(a==='add')return showAdd();
+  if(a==='add'){dismissPopup();return showAdd();}
+  if(a==='open-command'||a==='search-bookmarks'){
+    if($('mobile-nav-menu').open){$('mobile-nav-menu').close();$('mobile-more').focus({preventScroll:true});}
+    dismissPopup(true);
+    return openCommand(a==='search-bookmarks'?'favorites':undefined);
+  }
+  if(a==='refresh-view')return refreshCurrent();
+  if(a==='logout')return logout();
   if(a==='share')return showShare(id);
   if(a==='open-queue'){
+    const mobile=$('mobile-nav-menu').open;
+    if(mobile)$('mobile-nav-menu').close();
     dismissPopup(true);
-    return window.xarchiveQueue?.openDrawer?.()??navigate('tasks');
+    return window.xarchiveQueue?.openDrawer?.($(mobile?'mobile-more':'rail-more'))??navigate('tasks');
   }
+  if(a==='export-bookmarks')return openExportsView({scope:'bookmarks'});
   if(a==='export-post'&&posts.has(id))return openExportsView({scope:'selected',post_ids:[id]});
   if(a==='share-original')return copyLink(posts.get(id).url);
   if(a==='share-archive'){const share=await api('/posts/'+id+'/share','POST');await showShare(id);await copyLink(share.url);return;}
@@ -465,7 +488,7 @@ async function action(button){
   if(typeof handleManagementAction==='function')return handleManagementAction(button);
 }
 const focusPreservingActions=new Set(['detail','add','edit-post','edit-blogger','task-select','delete-post','plan-user',
-  'management-delete-blogger','feed-copy-toggle','feed-top','feed-view','post-actions','post-collections','manage-collections','open-queue','share']);
+  'management-delete-blogger','feed-copy-toggle','feed-top','feed-view','post-actions','post-collections','manage-collections','open-queue','open-command','search-bookmarks','share']);
 document.addEventListener('click',async event=>{
   const toggle=event.target.closest('[data-popup-toggle]');
   if(toggle)return togglePopup(toggle);
@@ -485,7 +508,7 @@ document.addEventListener('click',async event=>{
     event.preventDefault();return navigate('archive',{user:profileLink.dataset.profileLink});
   }
   const feedTab=event.target.closest('[data-archive-view]');
-  if(feedTab&&homeView(feedTab.dataset.archiveView)&&feedTab.dataset.archiveView!==state.view){
+  if(feedTab&&archiveViews.includes(feedTab.dataset.archiveView)&&feedTab.dataset.archiveView!==state.view){
     const values={...feedRouteValues(),kind:''};
     return navigate(feedTab.dataset.archiveView,{...values,...feedMediaFilters(values,feedMediaKind({...values,view:feedTab.dataset.archiveView}))});
   }
@@ -510,8 +533,7 @@ $('intake-form').onsubmit=async event=>{event.preventDefault();const b=event.sub
 $('intake-url').oninput=updateIntake;
 $('edit-form').onsubmit=async event=>{event.preventDefault();const b=event.submitter;b.disabled=true;try{await editSave();$('edit-dialog').close();toast('已保存');await route();await overview();}catch(error){handleError(error);}finally{b.disabled=false;}};
 $('clear-filters').onclick=()=>navigate(state.view,{user:state.user,tab:state.tab,order:state.order});
-$('sidebar-add').onclick=()=>{dismissPopup();showAdd();};
-$('queue-trigger').onclick=()=>window.xarchiveQueue?.toggleDrawer?window.xarchiveQueue.toggleDrawer():navigate('tasks');
+$('mobile-more').onclick=()=>{dismissPopup();window.xarchiveQueue?.closeDrawer?.(false);$('mobile-nav-menu').showModal();};
 $('feed-page-form').onsubmit=event=>{
   event.preventDefault();
   const page=Number($('feed-page-input').value);
@@ -524,13 +546,14 @@ function shuffleFeed(){feedSeed=Math.random().toString(36).slice(2);feedSnapshot
 $('shuffle-feed').onclick=shuffleFeed;
 $('feed-order').onchange=()=>{feedSnapshot=0;return navigate(state.view,{...feedRouteValues(),order:$('feed-order').value});};
 function refreshCurrent(){
-  dismissPopup();
+  dismissPopup(true);
   const loading=archiveView(state.view)&&!state.post&&state.tab!=='downloads'?shuffleFeed():route().catch(handleError);
   overview().catch(()=>{});
   return loading;
 }
 $('refresh').onclick=refreshCurrent;
-$('logout').onclick=async()=>{try{await api('/auth/logout','POST');showAuth(false);}catch(error){handleError(error);}};
+async function logout(){try{await api('/auth/logout','POST');showAuth(false);}catch(error){handleError(error);}}
+$('logout').onclick=logout;
 function turnPage(direction){
   const feed=archiveView(state.view)||Boolean(state.user&&!state.post);
   const size=feed?FEED_PAGE_SIZE:state.view==='tasks'?50:30;
@@ -548,13 +571,10 @@ $('main-content').addEventListener?.('scroll',updateFeedTop,{passive:true});
 window.addEventListener('resize',updateFeedTop);
 
 let openPopup;
-function settingsMenuTrigger(){
-  return [$('settings-trigger'),$('mobile-more'),$('rail-more')].find(node=>node?.getClientRects?.().length)||$('settings-trigger');
-}
 function dismissPopup(restoreFocus=false){
   if(!openPopup)return;
   const {trigger,panel}=openPopup;openPopup=undefined;
-  if(panel.id==='primary-nav')panel.classList.remove('is-open');else panel.hidden=true;
+  panel.hidden=true;
   trigger.setAttribute('aria-expanded','false');
   if(panel.id==='advanced-filters'){
     document.querySelector('[data-popup-dismiss="advanced-filters"].filter-shade').hidden=true;
@@ -568,7 +588,7 @@ function togglePopup(trigger){
   dismissPopup(same);
   if(same)return;
   openPopup={trigger,panel};
-  if(panel.id==='primary-nav')panel.classList.add('is-open');else panel.hidden=false;
+  panel.hidden=false;
   trigger.setAttribute('aria-expanded','true');
   if(panel.id==='advanced-filters'){
     document.querySelector('[data-popup-dismiss="advanced-filters"].filter-shade').hidden=false;
@@ -590,13 +610,13 @@ async function openSettingsTool(section,id){
 const commandShortcuts=[
   {label:'资料库与存储',icon:'collection',aliases:'空间 统计 存储 硬盘 概览 容量 备份',run:()=>navigate('settings',{section:'about'})},
   {label:'订阅计划',icon:'calendar',aliases:'订阅 周期 排期 更新频率 定时',run:()=>navigate('subscriptions')},
-  {label:'下载中心',icon:'download',aliases:'下载 任务 队列 失败 重试 进度',run:()=>{taskFilter='all';return navigate('tasks');}},
+  {label:'下载',icon:'download',aliases:'下载中心 任务 队列 失败 重试 进度',run:()=>{taskFilter='all';return navigate('tasks');}},
   {label:'精选博主',icon:'star',aliases:'星标 精选 作者 关注',run:()=>navigate('bloggers',{featured:1})},
   {label:'设置',icon:'settings',aliases:'设置 配置 登录',run:()=>openSettingsView()},
-  {label:'AI 导出台',icon:'collection',aliases:'AI 分析 导出 当前视图',run:()=>openExportsView()},
+  {label:'导出',icon:'collection',aliases:'AI 分析 导出 当前视图',run:()=>openExportsView()},
   {label:'长文与引用',icon:'collection',aliases:'长文 引用',run:()=>navigate('long_quote')},
   {label:'合集筛选',icon:'collection',aliases:'合集 收藏集',run:async()=>{
-    if($('archive-filters').hidden&&!await navigate('archive'))return;
+    if($('feed-toolbar').hidden&&!await navigate('archive'))return;
     if($('advanced-filters').hidden)togglePopup($('filter-trigger'));
     $('feed-collection').focus();
   }},
@@ -612,16 +632,21 @@ const commandShortcuts=[
   {label:'管理合集',icon:'collection',aliases:'新建合集 重命名合集 删除合集 收藏夹',run:()=>openCollections()},
   {label:'所有博主',icon:'users',aliases:'博主 作者 名录',run:()=>navigate('bloggers')},
   {label:'进阶筛选',icon:'filter',aliases:'过滤 筛选 标签 日期 备注 排序 随机 换一批 视图切换 信息流 画廊墙 浏览方式 分页 无限滚动 横屏 竖屏 方形 时长 最小文件体积 文件大小 MB',run:async()=>{
-    if($('archive-filters').hidden&&!await navigate('archive'))return;
+    if($('feed-toolbar').hidden&&!await navigate('archive'))return;
     if($('advanced-filters').hidden)togglePopup($('filter-trigger'));
   }},
   {label:'刷新当前页',icon:'refresh',aliases:'刷新 重新加载',run:refreshCurrent},
-  {label:'外观主题',icon:'moon',aliases:'外观 主题 深色 浅色 跟随系统',run:()=>{togglePopup(settingsMenuTrigger());$('theme-mode').focus();}},
-  {label:'退出登录',icon:'logout',aliases:'退出 登出 注销',run:()=>{togglePopup(settingsMenuTrigger());$('logout').focus();}}
+  {label:'退出登录',icon:'logout',aliases:'退出 登出 注销',run:()=>{
+    if($('mobile-more').getClientRects?.().length){
+      $('mobile-more').click();$('mobile-nav-menu').querySelector('[data-action="logout"]')?.focus();
+    }else{
+      togglePopup($('rail-more'));$('logout').focus();
+    }
+  }}
 ];
 const settingGroups=[
   ['accounts','账号与 X Cookie'],['capture','抓取策略与去重规则'],['schedule','订阅调度与限流保护'],
-  ['ai','AI 导出格式与分析端口'],['scriptcat','ScriptCat 脚本与内外网连接'],
+  ['ai','导出格式与分析端口'],['scriptcat','ScriptCat 脚本与内外网连接'],
   ['storage','存储空间与只读卷管理'],['appearance','界面偏好与快捷键']
 ];
 function commandMatches(query){
@@ -729,7 +754,7 @@ function updateCommandQuery(){
   }else if(!query||query.startsWith('#'))ensureCommandTags();
   renderCommandResults();
 }
-function openCommand(){
+function openCommand(initialScope){
   const dialog=$('command-dialog');
   if($('shell').hidden||dialog.open||document.querySelector('dialog[open]'))return;
   commandPreviousFocus=document.activeElement;
@@ -737,7 +762,7 @@ function openCommand(){
   const scope=$('command-scope');
   const options=scope.options;
   if(options){options[1].hidden=!isBookmarkScope();options[2].hidden=!state.user||Boolean(state.post);}
-  scope.value='archive';
+  scope.value=initialScope==='favorites'&&isBookmarkScope()?'favorites':'archive';
   commandComposing=false;
   $('search').value=state.q||'';
   $('search').setAttribute('aria-expanded','true');
@@ -766,7 +791,8 @@ $('command-dialog').addEventListener?.('click',event=>{
 $('command-dialog').addEventListener?.('cancel',event=>{event.preventDefault();if(!commandComposing)closeCommand();});
 $('command-dialog').addEventListener?.('close',()=>{
   $('search').setAttribute('aria-expanded','false');
-  if(!$('shell').hidden)(commandPreviousFocus?.isConnected?commandPreviousFocus:$('command-trigger')).focus({preventScroll:true});
+  if(!$('shell').hidden)(commandPreviousFocus?.isConnected&&commandPreviousFocus.getClientRects().length?commandPreviousFocus:
+    [$('rail-command-trigger'),$('command-trigger'),$('rail-more'),$('mobile-more')].find(node=>node.getClientRects().length))?.focus({preventScroll:true});
   commandPreviousFocus=undefined;
 });
 $('search').oncompositionstart=()=>{commandComposing=true;clearTimeout(commandTimer);commandLookup?.abort();};
@@ -794,10 +820,12 @@ document.addEventListener('keydown',event=>{
   }
 });
 $('feed-tag-search').oninput=renderFilterTags;
-$('rail-command-trigger').onclick=$('rail-compact-search').onclick=openCommand;
+$('rail-command-trigger').onclick=openCommand;
 $('feed-kind').onchange=()=>openFeedMediaFilters(true);
 $('reset-filter-draft').onclick=resetFilterDraft;
-$('advanced-filter-form').onsubmit=applyFilterDraft;
+$('advanced-filter-form').onsubmit=async event=>{
+  if(await applyFilterDraft(event)&&document.activeElement===document.body)$('filter-trigger').focus({preventScroll:true});
+};
 
 setInterval(async()=>{
   if($('shell').hidden||document.hidden)return;

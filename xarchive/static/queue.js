@@ -38,14 +38,16 @@
 
   function mount() {
     const anchor = document.getElementById('queue-anchor'), desktop = document.getElementById('queue-trigger');
-    const desktopLabel = document.getElementById('queue-label'), desktopFeedback = document.getElementById('queue-feedback');
-    const narrow = window.matchMedia('(max-width: 660px)');
+    const railMore = document.getElementById('rail-more'), mobileMore = document.getElementById('mobile-more');
+    const mobileMenu = document.getElementById('mobile-queue-trigger');
+    const desktopFeedback = document.getElementById('queue-feedback');
+    const narrow = window.matchMedia('(width < 768px)');
     const root = element('div', 'root'), drawer = element('section', 'drawer');
     drawer.id = 'xa-queue-drawer';
     drawer.setAttribute('aria-labelledby', 'xa-queue-title');
     const header = element('header', 'header'), heading = element('h2', 'title', '下载队列');
     heading.id = 'xa-queue-title';
-    const center = element('button', 'center', '打开完整下载中心');
+    const center = element('button', 'center', '打开下载页');
     center.append(glyph('external'));
     center.onclick = () => {
       const s = session;
@@ -81,17 +83,18 @@
     dock.append(capsule, reminder);
     root.append(dock);
     document.body.append(root);
-    return { anchor, desktop, desktopLabel, desktopFeedback, narrow, root, drawer, dock, body, list, notice, reload,
+    return { anchor, desktop, desktopFeedback, railMore, mobileMore, mobileMenu, narrow, root, drawer, dock, body, list, notice, reload,
       close, capsule, toggle, label, detail, progress, feedback, reminder };
   }
 
-  const currentTrigger = () => ui.narrow.matches ? ui.toggle : ui.desktop;
+  const canFocus = node => node && document.body.contains(node) && (!node.getClientRects || node.getClientRects().length);
+  const currentTrigger = () => ui.narrow.matches ? (canFocus(ui.toggle) ? ui.toggle : ui.mobileMore) : (ui.railMore || ui.desktop);
   function placeDrawer() {
     const mobile = ui.narrow.matches, parent = mobile ? ui.root : ui.anchor;
     const focused = document.activeElement;
     ui.root.hidden = !mobile;
     if (ui.drawer.parentNode === parent) return;
-    const previousTrigger = mobile ? ui.desktop : ui.toggle;
+    const previousTriggers = mobile ? [ui.desktop, ui.railMore] : [ui.toggle, ui.mobileMore, ui.mobileMenu];
     const keepFocus = ui.drawer.contains(focused) || (mobile || session.open) && focused === ui.reminder;
     parent.insertBefore(ui.drawer, mobile ? ui.dock : null);
     if (mobile) {
@@ -101,9 +104,9 @@
       ui.body.insertBefore(ui.reminder, ui.notice);
       ui.body.insertBefore(ui.feedback, ui.notice);
     }
-    if (session.opener === previousTrigger) session.opener = currentTrigger();
+    if (session.opener && previousTriggers.includes(session.opener)) session.opener = currentTrigger();
     if (keepFocus) focused.focus({ preventScroll: true });
-    else if (focused === previousTrigger || focused === ui.reminder) currentTrigger().focus({ preventScroll: true });
+    else if (previousTriggers.includes(focused) || focused === ui.reminder) currentTrigger()?.focus({ preventScroll: true });
   }
 
   const amount = value => Math.max(0, Number.isFinite(Number(value)) ? Math.floor(Number(value)) : 0);
@@ -223,12 +226,6 @@
     const feedback = s.feedbackUntil > now ? s.feedback : '';
     const tone = state.tone === 'idle' && s.hotUntil > now && feedback ? 'queued' : state.tone;
     ui.capsule.dataset.state = ui.desktop.dataset.state = tone;
-    const compact = {
-      confirmation: `待确认 ${s.confirmation}`, cooldown: '下载限流', running: '下载中', retry: '等待重试',
-      queued: '下载队列', idle: s.newPosts ? `下载 · 新增 ${s.newPosts} 篇` : '下载',
-    };
-    setText(ui.desktopLabel, compact[tone]);
-    ui.desktop.title = [state.tone !== 'idle' && state.text, state.detail, feedback].filter(Boolean).join(' · ');
     setText(ui.label, state.text);
     ui.detail.hidden = !state.detail;
     setText(ui.detail, state.detail || '');
@@ -238,15 +235,24 @@
     renderReminder(s);
     ui.toggle.setAttribute('aria-expanded', String(s.open));
     ui.desktop.setAttribute('aria-expanded', String(s.open));
+    ui.mobileMenu?.setAttribute('aria-expanded', String(s.open));
     ui.drawer.hidden = !s.open;
     if (s.open) renderDrawer(s);
     renderRail(s);
   }
 
-  function makeRow(s, id, fallback) {
+  function makeRow(s, id, fallback, compact) {
     const node = element('li', 'row'), main = element('div', 'row-main');
     node.dataset.taskId = id;
     const title = element('button', 'author'), badge = element('span', 'badge');
+    const name = compact ? element('span', 'rail-name') : title;
+    const avatar = compact ? element('img', 'rail-avatar') : null, rate = compact ? element('span', 'rail-rate') : null;
+    if (avatar) {
+      avatar.setAttribute('alt', '');
+      avatar.setAttribute('width', '20');
+      avatar.setAttribute('height', '20');
+      title.append(avatar, name);
+    }
     const act = element('button', 'action'), text = element('p', 'row-detail'), summary = element('p', 'row-detail');
     const progress = element('progress', 'row-progress'), range = element('div', 'range');
     const more = element('details', 'more'), moreLabel = element('summary', 'more-label', '更多操作'), secondary = element('div', 'range');
@@ -255,7 +261,7 @@
     range.id = 'xa-queue-range-' + (s.rowSerial++);
     error.setAttribute('role', 'status');
     progress.setAttribute('aria-label', '任务进度');
-    const row = { node, title, badge, act, text, summary, progress, range, more, error, fallback, item: null, expanded: false };
+    const row = { node, title, name, avatar, rate, badge, act, text, summary, progress, range, more, error, fallback, item: null, expanded: false };
     title.onclick = () => {
       const user = row.item?.user;
       if (!user || !s.hooks.openBlogger) return;
@@ -286,13 +292,27 @@
     range.append(...choiceButtons);
     row.choiceButtons = choiceButtons;
     main.append(title, badge, act);
-    node.append(main, text, progress, summary, range, more, error);
+    node.append(main, text, progress, summary, ...(rate ? [rate] : []), range, more, error);
     return row;
   }
 
   const actionLabels = { confirm:'选择范围', cancel:'取消任务', retry:'重试', check_again:'再次检查', delete:'删除记录' };
 
   function updateRow(row, item) {
+    if (row.avatar) {
+      const user = /^[A-Za-z0-9_]{1,15}$/.test(item.user || '') ? item.user : '';
+      row.avatar.hidden = !user;
+      if (user && row.item?.user !== user) row.avatar.setAttribute('src', '/api/v1/avatars/' + encodeURIComponent(user));
+      if (row.item !== item) {
+        const now = Date.now(), media = item.new_media == null ? NaN : Number(item.new_media), sample = row.rateSample;
+        const sameRun = item.status === 'running' && item.started && item.started === sample?.started &&
+          (item.generation ?? item.attempts) === sample.generation;
+        const rate = sameRun && now > sample.now && media > sample.media ? Math.round((media - sample.media) * 60000 / (now - sample.now)) : 0;
+        row.rate.hidden = !rate;
+        setText(row.rate, rate ? rate + ' 份/分' : '');
+        row.rateSample = item.status === 'running' && Number.isFinite(media) ? {now,media,started:item.started,generation:item.generation ?? item.attempts} : null;
+      }
+    }
     row.item = item;
     const status = item.status;
     const view = taskView(item), { actions } = view, busy = session.mutations.has(String(item.id));
@@ -300,7 +320,7 @@
     const oldAction = row.action;
     row.action = (confirming ? 'confirm' : status === 'failed' && actions.can_retry ? 'retry' :
       actions.can_cancel ? 'cancel' : actions.can_retry ? 'retry' : actions.can_check_again ? 'check_again' : actions.can_delete ? 'delete' : '');
-    setText(row.title, author(item) || '未知账号');
+    setText(row.name, author(item) || '未知账号');
     row.title.disabled = !item.user;
     row.badge.dataset.state = status;
     setText(row.badge, view.statusLabel);
@@ -343,14 +363,14 @@
     syncRows(s, s.items, s.rows, ui.list, ui.close);
   }
 
-  function syncRows(s, items, cached, list, fallback) {
+  function syncRows(s, items, cached, list, fallback, compact = false) {
     const rows = [];
     const next = new Set();
     for (const item of items) {
       const id = String(item.id ?? '');
       if (!id || next.has(id)) continue;
       next.add(id);
-      if (!cached.has(id)) cached.set(id, makeRow(s, id, fallback));
+      if (!cached.has(id)) cached.set(id, makeRow(s, id, fallback, compact));
       const row = cached.get(id);
       updateRow(row, item);
       rows.push(row.node);
@@ -380,7 +400,7 @@
       const root = element('div','rail');
       const count = element('p','rail-count'), notice = element('p','notice'), list = element('ul','list');
       const outsideOpen = slot.parentElement?.querySelector('[data-action="all-tasks"]');
-      const open = outsideOpen || element('button','rail-open','打开下载中心'), reminder = element('button','new');
+      const open = outsideOpen || element('button','rail-open','打开下载页'), reminder = element('button','new');
       const reload = element('button','reload','重试读取');
       if(!outsideOpen)open.onclick = () => s.hooks.openTasks?.(s.confirmation ? 'confirmation' : s.active ? 'active' : 'all');
       reminder.onclick = acknowledgeArchive;
@@ -402,7 +422,7 @@
     setText(rail.reminder,s.newPosts ? `新增 ${s.newPosts} 篇帖子 · ${archivePage() ? '点此刷新' : '查看归档'}` : '');
     const priority = {awaiting_confirmation:0,running:1,retry:2,queued:3,failed:4,succeeded:5,cancelled:5};
     const items = [...s.items].sort((a,b)=>(priority[a.status]??6)-(priority[b.status]??6)).slice(0,4);
-    syncRows(s,items,rail.rows,rail.list,rail.open);
+    syncRows(s,items,rail.rows,rail.list,rail.open,true);
   }
 
   function feedback(s, text) {
@@ -453,7 +473,7 @@
       s.newPosts = 0;
       if (document.activeElement === s.rail?.reminder) s.rail.open.focus({preventScroll:true});
       if (document.activeElement === ui.reminder) {
-        (ui.drawer.contains(ui.reminder) ? ui.close : currentTrigger()).focus({ preventScroll: true });
+        (ui.drawer.contains(ui.reminder) ? ui.close : currentTrigger())?.focus({ preventScroll: true });
       }
       render(s);
       if (s.latestCursor !== cursor || s.inRequest === 'stats') s.pending.add('stats');
@@ -625,7 +645,7 @@
     closeDrawer();
   }
   function onOutside(event) {
-    if (session?.open && !ui.drawer.contains(event.target) && !currentTrigger().contains(event.target) &&
+    if (session?.open && ![ui.drawer,ui.desktop,ui.toggle,ui.railMore,ui.mobileMore].some(node=>node?.contains(event.target)) &&
         !ui.reminder.contains(event.target) && !document.querySelector('dialog[open]')) closeDrawer(false);
   }
 
@@ -667,11 +687,11 @@
     return request(s, 'stats', ...(force || hot(s, Date.now()) ? ['tasks'] : []));
   }
 
-  function openDrawer() {
+  function openDrawer(opener) {
     const s = session;
     if (!s || s.open) return s?.flight || Promise.resolve();
     const focused = document.activeElement;
-    s.opener = !focused || focused === document.body ? currentTrigger() : focused;
+    s.opener = opener || (focused && focused !== document.body && focused !== ui.desktop ? focused : currentTrigger());
     s.hooks.onOpen?.();
     s.open = true;
     render(s);
@@ -685,7 +705,7 @@
     const restore = restoreFocus && ui.drawer.contains(document.activeElement);
     s.open = false;
     render(s);
-    if (restore) (document.body.contains(s.opener) ? s.opener : currentTrigger()).focus({ preventScroll: true });
+    if (restore) (canFocus(s.opener) ? s.opener : currentTrigger())?.focus({ preventScroll: true });
     s.opener = null;
     schedule(s);
   }
@@ -707,6 +727,7 @@
     ui.root.hidden = true;
     ui.drawer.hidden = true;
     ui.desktop.setAttribute('aria-expanded', 'false');
+    ui.mobileMenu?.setAttribute('aria-expanded', 'false');
     ui.list.replaceChildren();
     s.rail?.root.remove();
   }
