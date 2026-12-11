@@ -88,6 +88,7 @@ class Intake(Body):
     # Older installed widgets send these fields; the smart policy controls scope.
     limit: int = Field(default=0, ge=0, le=10000)
     interval_minutes: int | None = None
+    include_replies: bool | None = None
 
 
 class BloggerEdit(Body):
@@ -97,8 +98,9 @@ class BloggerEdit(Body):
 
 
 class SubscriptionEdit(Body):
-    enabled: bool = True
-    schedule: Schedule = 'quarterly'
+    enabled: bool | None = None
+    schedule: Schedule | None = None
+    include_replies: bool | None = None
 
 
 class SubscriptionBulk(Body):
@@ -418,7 +420,8 @@ def create_app(data_dir=None, run_worker=True, runner=None):
     def submit(body: Intake, who=Depends(identity)):
         parsed = target(body.url)
         if body.mode in ('subscribe', 'once') and not parsed['post_id']:
-            task, duplicate = store.subscribe(body.url, 'once' if body.mode == 'once' else body.schedule)
+            task, duplicate = store.subscribe(body.url, 'once' if body.mode == 'once' else body.schedule,
+                                              body.include_replies)
         elif body.mode == 'blogger':
             parsed = target(body.url)
             with store.connect() as db:
@@ -509,7 +512,8 @@ def create_app(data_dir=None, run_worker=True, runner=None):
         if not re.fullmatch(r'[A-Za-z0-9_]{1,15}', user):
             raise ValueError('请输入有效的 X 博主账号')
         user = target(user)['user']
-        rows = store.query('''SELECT b.display_name,b.last_success_at,s.enabled,s.schedule,s.next_run,
+        rows = store.query('''SELECT b.display_name,b.last_success_at,b.suspended_at,b.suspend_check_at,
+                              s.enabled,s.schedule,s.include_replies,s.next_run,
                               t.status active_status,t.task_kind active_kind,t.next_run active_next_run
                               FROM bloggers b LEFT JOIN subscriptions s ON s.user=b.user
                               LEFT JOIN tasks t ON t.id=(SELECT id FROM tasks WHERE user=b.user AND post_id IS NULL
@@ -519,12 +523,15 @@ def create_app(data_dir=None, run_worker=True, runner=None):
                               WHERE b.user=?''', (user,))
         row = rows[0] if rows else None
         subscription = ({'enabled': bool(row['enabled']), 'schedule': row['schedule'],
+                         'include_replies': bool(row['include_replies']),
                          'next_run': row['next_run'] if row['enabled'] and row['schedule'] != 'once' else None}
                         if row and row['schedule'] is not None else None)
         active = ({'status': row['active_status'], 'task_kind': row['active_kind'], 'next_run': row['active_next_run']}
                   if row and row['active_status'] else None)
         return {'user': user, 'display_name': (row['display_name'] or user) if row else None,
                 'subscription': subscription, 'last_success_at': row['last_success_at'] if row else None,
+                'suspended_at': row['suspended_at'] if row else None,
+                'suspend_check_at': row['suspend_check_at'] if row else None,
                 'active_task': active}
 
     @app.get('/api/v1/scriptcat/posts/status')
@@ -592,7 +599,7 @@ def create_app(data_dir=None, run_worker=True, runner=None):
 
     @app.patch('/api/v1/subscriptions/{user}')
     def edit_subscription(user: str, body: SubscriptionEdit, _=Depends(admin)):
-        if not store.edit_subscription(user, body.schedule, body.enabled):
+        if not store.edit_subscription(user, body.schedule, body.enabled, body.include_replies):
             raise HTTPException(404, '订阅不存在')
         return {'ok': True}
 

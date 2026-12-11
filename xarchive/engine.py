@@ -229,7 +229,8 @@ class Engine:
                                      'legacy': str(self.store.legacy) if self.store.legacy else None},
                 'twitter': {'cookies': cookies, 'text-tweets': True,
                             'retweets': False, 'quoted': False, 'ratelimit': 'abort', 'retries-api': 2,
-                            'videos': True, 'articles': False}},
+                            'videos': True, 'articles': False,
+                            **({'replies': 'self'} if task.get('post_id') else {})}},
             'output': {'mode': 'null', 'progress': False},
         }
 
@@ -364,6 +365,9 @@ class Engine:
                 raise Interrupted()
             if outcome.get('type') == 'unsafe_path':
                 raise UnsafeWritePath()
+            if outcome.get('type') == 'account_suspended':
+                raise DownloadError('该博主账号已被 X 封禁，已暂停常规下载，15 天后自动复查',
+                                    account_suspended=True)
             if smart:
                 kind = outcome.get('type')
                 if kind == 'confirmation':
@@ -375,6 +379,10 @@ class Engine:
                 if kind != 'completed' or process.returncode:
                     raise DownloadError('读取或保存未完成，稍后从已确认进度重试')
             output = ''.join(lines)
+            from .gallery_runner import is_account_suspended
+            if is_account_suspended(output):
+                raise DownloadError('该博主账号已被 X 封禁，已暂停常规下载，15 天后自动复查',
+                                    account_suspended=True)
             if rate_limited(output):
                 raise DownloadError('X 请求限流，15 分钟后自动重试', retry_after=900)
             if process.returncode:

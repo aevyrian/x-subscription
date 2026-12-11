@@ -83,6 +83,41 @@ def limit_scope(response, url=''):
     return 'account' if scope.lower() in ('account', 'user') else 'shared'
 
 
+SUSPENDED_TEXT_MARKERS = ('account suspended', 'user has been suspended', 'has been suspended', '账户已被冻结')
+SUSPENDED_LOOKUP_PATHS = ('userbyscreenname', 'userbyrestid', 'aboutaccountquery', 'users/show')
+
+
+def _payload_suspended(payload):
+    if isinstance(payload, dict):
+        if str(payload.get('__typename') or '') == 'UserUnavailable':
+            reason = str(payload.get('reason') or '')
+            if reason.lower() == 'suspended' or is_account_suspended(payload.get('message') or ''):
+                return True
+        return any(_payload_suspended(value) for value in payload.values())
+    if isinstance(payload, (list, tuple)):
+        return any(_payload_suspended(value) for value in payload)
+    return False
+
+
+def is_account_suspended(text_or_payload):
+    """Recognize a suspended account without confusing it with rate limits or expired cookies."""
+    if text_or_payload is None:
+        return False
+    if isinstance(text_or_payload, (dict, list, tuple)):
+        if _payload_suspended(text_or_payload):
+            return True
+        try:
+            text = json.dumps(text_or_payload, ensure_ascii=False)
+        except (TypeError, ValueError):
+            text = str(text_or_payload)
+    else:
+        args = getattr(text_or_payload, 'args', None)
+        text = ' '.join(str(value) for value in args) if isinstance(args, tuple) else str(text_or_payload)
+    lowered = text.lower()
+    return (any(marker in lowered for marker in SUSPENDED_TEXT_MARKERS)
+            or 'userunavailable' in lowered and 'suspended' in lowered)
+
+
 def checked_response(response, url, limited, emit):
     if response.status_code == 429:
         limited(response, limit_scope(response, url))
@@ -94,6 +129,18 @@ def checked_response(response, url, limited, emit):
         if api:
             emit({'type': 'auth_failure', 'status': response.status_code})
             raise SmartStop('auth_failure')
+    if response.status_code == 200 and any(key in urlsplit(url).path.lower() for key in SUSPENDED_LOOKUP_PATHS):
+        try:
+            payload = response.json()
+        except (ValueError, AttributeError):
+            payload = None
+        if payload is not None:
+            suspended = is_account_suspended(payload)
+        else:
+            suspended = is_account_suspended(getattr(response, 'text', ''))
+        if suspended:
+            emit({'type': 'account_suspended'})
+            raise SmartStop('account_suspended')
     return response
 
 
@@ -611,7 +658,12 @@ class SmartRunner:
         kind, mode = self.task['task_kind'], self.task['crawl_mode']
         if kind == 'history' and mode == 'auto':
             extr = self.make_extractor('full')
-            extr._assign_user(extr.api.user_by_screen_name(self.task['user']))
+            try:
+                extr._assign_user(extr.api.user_by_screen_name(self.task['user']))
+            except Exception as exc:
+                if is_account_suspended(exc):
+                    raise SmartStop('account_suspended') from None
+                raise
             total = extr._user.get('statuses_count')
             total = total if type(total) is int and total >= 0 else None
             mode = 'full' if total is not None and total <= 300 else 'media'
@@ -650,10 +702,15 @@ class SmartRunner:
             self.emit({'type': 'unsafe_path'})
             return 1
         except SmartStop as stop:
-            if stop.outcome not in ('rate_limit', 'auth_failure'):
+            if stop.outcome == 'account_suspended':
+                self.emit({'type': 'account_suspended'})
+            elif stop.outcome not in ('rate_limit', 'auth_failure'):
                 self.emit({'type': stop.outcome})
-            return 1 if stop.outcome in ('error', 'unsafe_path') else 0
-        except Exception:
+            return 1 if stop.outcome in ('error', 'unsafe_path', 'account_suspended') else 0
+        except Exception as exc:
+            if is_account_suspended(exc):
+                self.emit({'type': 'account_suspended'})
+                return 1
             self.emit({'type': 'error'})
             return 1
         self.emit({'type': 'completed'})
@@ -709,7 +766,9 @@ def legacy_main():
     except SmartStop as stop:
         if stop.outcome == 'unsafe_path':
             emit({'type': 'unsafe_path'})
-        return 1 if stop.outcome in ('error', 'unsafe_path') else 0
+        elif stop.outcome == 'account_suspended':
+            emit({'type': 'account_suspended'})
+        return 1 if stop.outcome in ('error', 'unsafe_path', 'account_suspended') else 0
     finally:
         Session.request, TwitterAPI._handle_ratelimit = request, handle_limit
         job.DownloadJob = download_job

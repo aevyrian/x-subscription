@@ -140,6 +140,25 @@ test('人物资料区分历史收录与有凭据的覆盖，含回复显式传�
   assert.deepEqual(app.navigations.at(-1),['exports',{scope:'author',user:'alice'}]);
 });
 
+test('博主评论回复入口与封号复查提示可直接操作', async()=>{
+  const check=Math.floor(Date.now()/1000)+86400;
+  const app=setup({blogger:{...author,include_replies:1,suspend_check_at:check}});
+  const html=await app.render();
+  assert.match(html,/抓取评论回复/);
+  assert.match(html,/含博主评论回复/);
+  assert.match(html,/已封号暂停 · 预计 \d{4}-\d{2}-\d{2} 复查（15 天周期）/);
+  await app.context.afterRenderProfile();
+  const checkbox=app.$('profile-include-replies');
+  checkbox.checked=false;
+  await checkbox.onchange();
+  assert.deepEqual(app.calls.filter(call=>call.method==='PATCH').at(-1)?.body,
+    {schedule:'monthly',enabled:true,include_replies:false});
+  await app.action('replies');
+  const backfill=app.calls.filter(call=>call.pathname==='/bloggers/alice/backfill').at(-1);
+  assert.deepEqual(backfill.body,{channel:'replies'});
+  assert.match(app.toasts.at(-1),/评论回复/);
+});
+
 test('覆盖账本显示秒、毫秒和 ISO 日期，并区分完成、部分完成及待补采',async()=>{
   const app=setup({blogger:{...author,coverage:{
     legacy_archived:{post_count:3,earliest_at:'2020-01-01T10:00:00Z',latest_at:'2022-01-31'},

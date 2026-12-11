@@ -30,7 +30,8 @@ class ScriptcatBloggerApiTests(unittest.TestCase):
         before = {name: self.store.query('SELECT * FROM ' + name) for name in ('bloggers', 'subscriptions', 'tasks')}
         self.assertEqual(self.get('Example').status_code, 401)
         expected = {'user': 'example', 'display_name': None, 'subscription': None,
-                    'last_success_at': None, 'active_task': None}
+                    'last_success_at': None, 'suspended_at': None, 'suspend_check_at': None,
+                    'active_task': None}
         for headers in (self.password, self.legacy):
             response = self.get('Example', headers)
             self.assertEqual(response.status_code, 200)
@@ -54,8 +55,10 @@ class ScriptcatBloggerApiTests(unittest.TestCase):
         before = {name: self.store.query('SELECT * FROM ' + name) for name in ('bloggers', 'subscriptions', 'tasks')}
         result = self.get('EXAMPLE', self.password).json()
         self.assertEqual(result, {'user': 'example', 'display_name': 'Example Name',
-            'subscription': {'enabled': True, 'schedule': 'monthly', 'next_run': 123456},
-            'last_success_at': None, 'active_task': {'status': 'awaiting_confirmation', 'task_kind': 'history', 'next_run': 234567}})
+            'subscription': {'enabled': True, 'schedule': 'monthly', 'include_replies': False,
+                             'next_run': 123456},
+            'last_success_at': None, 'suspended_at': None, 'suspend_check_at': None,
+            'active_task': {'status': 'awaiting_confirmation', 'task_kind': 'history', 'next_run': 234567}})
         self.assertEqual(before, {name: self.store.query('SELECT * FROM ' + name) for name in before})
         for status in ('queued', 'running', 'retry'):
             self.store.execute('UPDATE tasks SET status=? WHERE id=?', (status, task['id']))
@@ -63,7 +66,7 @@ class ScriptcatBloggerApiTests(unittest.TestCase):
         for schedule, enabled in (('monthly', 0), ('once', 0)):
             self.store.execute('UPDATE subscriptions SET enabled=?,schedule=? WHERE user=?', (enabled, schedule, 'example'))
             self.assertEqual(self.get('example', self.password).json()['subscription'],
-                             {'enabled': False, 'schedule': schedule, 'next_run': None})
+                             {'enabled': False, 'schedule': schedule, 'include_replies': False, 'next_run': None})
         self.store.execute("UPDATE tasks SET status='failed',finished=999 WHERE id=?", (task['id'],))
         result = self.get('example', self.password).json()
         self.assertIsNone(result['active_task'])

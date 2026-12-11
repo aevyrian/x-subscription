@@ -28,6 +28,9 @@ FAST_TASK_SQL = """source!='scheduled' AND (task_kind IN ('single','incremental'
                     OR (task_kind='legacy' AND post_id IS NOT NULL))"""
 PROFILE_CHANNELS = {'posts': ('full', 'tweets'), 'media': ('media', 'media'),
                     'replies': ('replies', 'with_replies')}
+SUSPENDED_RECHECK_SECONDS = 15 * 86400
+SUSPENDED_MESSAGE = '博主账号已封禁，15 天后自动复查'
+SUSPENDED_TASK_MESSAGE = '该博主账号已被 X 封禁，已暂停常规下载，预计 %s 自动复查'
 BLOCKED_MESSAGES = {
     'unconfigured': '尚未填写可用的 X Cookie，请在设置中填写后重试',
     'disabled': 'X 账号已停用，请启用账号后重试',
@@ -37,6 +40,24 @@ BLOCKED_MESSAGES = {
 
 def blocked_message(reason):
     return BLOCKED_MESSAGES.get(reason, 'X 账号登录失效或受限，请更新 Cookie 后重试')
+
+
+def replies_backfill_user(value):
+    """Return the user only for an explicit /with_replies profile URL."""
+    if not isinstance(value, str) or len(value) > 2048:
+        return None
+    try:
+        u = urlsplit(value.strip())
+        if (u.scheme not in ('http', 'https') or u.hostname not in
+                ('x.com', 'www.x.com', 'twitter.com', 'www.twitter.com', 'mobile.twitter.com')
+                or u.username or u.password or u.port not in (None, 80, 443)):
+            return None
+        match = re.fullmatch(r'/([A-Za-z0-9_]{1,15})/with_replies/?', u.path)
+        if not match or match.group(1).lower() in RESERVED:
+            return None
+        return match.group(1).lower()
+    except (ValueError, IndexError):
+        return None
 
 
 def task_lane(task):
@@ -177,7 +198,8 @@ class Store:
                 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS bloggers (
                     user TEXT PRIMARY KEY, display_name TEXT NOT NULL DEFAULT '',
-                    note TEXT NOT NULL DEFAULT '', created REAL NOT NULL);
+                    note TEXT NOT NULL DEFAULT '', created REAL NOT NULL,
+                    suspended_at REAL, suspend_check_at REAL);
                 CREATE TABLE IF NOT EXISTS tasks (
                     id TEXT PRIMARY KEY, user TEXT NOT NULL, post_id TEXT, url TEXT NOT NULL,
                     limit_count INTEGER NOT NULL, source TEXT NOT NULL,
@@ -192,7 +214,7 @@ class Store:
                 CREATE TABLE IF NOT EXISTS subscriptions (
                     user TEXT PRIMARY KEY REFERENCES bloggers(user), enabled INTEGER NOT NULL DEFAULT 1,
                     interval_minutes INTEGER NOT NULL DEFAULT 43200, limit_count INTEGER NOT NULL DEFAULT 0,
-                    schedule TEXT NOT NULL DEFAULT 'quarterly',
+                    schedule TEXT NOT NULL DEFAULT 'quarterly', include_replies INTEGER NOT NULL DEFAULT 0,
                     next_run REAL NOT NULL, last_task TEXT);
                 CREATE TABLE IF NOT EXISTS posts (
                     id TEXT PRIMARY KEY, user TEXT NOT NULL, display_name TEXT NOT NULL DEFAULT '',
@@ -218,6 +240,8 @@ class Store:
                     cadence = {1440:'daily', 10080:'weekly'}.get(row['interval_minutes'], 'monthly')
                     db.execute('UPDATE subscriptions SET schedule=?,limit_count=0,next_run=? WHERE user=?',
                                (cadence, next_update(cadence), row['user']))
+            if 'include_replies' not in {r['name'] for r in db.execute('PRAGMA table_info(subscriptions)')}:
+                db.execute('ALTER TABLE subscriptions ADD COLUMN include_replies INTEGER NOT NULL DEFAULT 0')
             if 'scanned_posts' not in {r['name'] for r in db.execute('PRAGMA table_info(tasks)')}:
                 db.execute('ALTER TABLE tasks ADD COLUMN scanned_posts INTEGER NOT NULL DEFAULT 0')
             if 'generation' not in {r['name'] for r in db.execute('PRAGMA table_info(tasks)')}:
@@ -279,7 +303,8 @@ class Store:
                 db.execute('CREATE INDEX IF NOT EXISTS ' + index)
             self.fts_enabled = self._init_search(db)
             blogger_columns = {r['name'] for r in db.execute('PRAGMA table_info(bloggers)')}
-            for name, declaration in (('avatar_url', "TEXT NOT NULL DEFAULT ''"), ('featured', 'INTEGER NOT NULL DEFAULT 0')):
+            for name, declaration in (('avatar_url', "TEXT NOT NULL DEFAULT ''"), ('featured', 'INTEGER NOT NULL DEFAULT 0'),
+                                      ('suspended_at', 'REAL'), ('suspend_check_at', 'REAL')):
                 if name not in blogger_columns:
                     db.execute(f'ALTER TABLE bloggers ADD COLUMN {name} {declaration}')
             if 'last_success_at' not in blogger_columns:
@@ -389,28 +414,30 @@ class Store:
         latest = db.execute('SELECT id FROM posts WHERE user=? ORDER BY LENGTH(id) DESC,id DESC LIMIT 1', (user,)).fetchone()
         return str(min(baseline, int(latest['id'])) if latest else baseline)
 
-    def backfill_blogger(self, user, channel='posts'):
+    def backfill_blogger(self, user, channel='posts', db=None):
         if not re.fullmatch(r'@?[A-Za-z0-9_]{1,15}', user):
             raise ValueError('请输入有效的 X 博主账号')
         user = target(user)['user']
         if channel not in PROFILE_CHANNELS:
             raise ValueError('无效的补采频道')
+        if db is None:
+            with self.connect() as connection:
+                connection.execute('BEGIN IMMEDIATE')
+                return self.backfill_blogger(user, channel, connection)
         mode, suffix = PROFILE_CHANNELS[channel]
         url = f'https://x.com/{user}/{suffix}'
-        with self.connect() as db:
-            db.execute('BEGIN IMMEDIATE')
-            existing = db.execute("""SELECT * FROM tasks WHERE url=? AND task_kind='profile_backfill'
-                                   AND status IN ('queued','running','retry','awaiting_confirmation')""",
-                                  (url,)).fetchone()
-            if existing:
-                return dict(existing), True
-            self.add_blogger(user, db)
-            now, identifier = time.time(), uuid.uuid4().hex
-            db.execute("""INSERT INTO tasks(id,user,url,limit_count,source,next_run,created,task_kind,crawl_mode)
-                          VALUES (?,?,?,0,'profile_backfill',?,?,'profile_backfill',?)""",
-                       (identifier, user, url, now, now, mode))
-            record_coverage(db, user, channel=channel, mode='backfill', state='queued')
-            return dict(db.execute('SELECT * FROM tasks WHERE id=?', (identifier,)).fetchone()), False
+        existing = db.execute("""SELECT * FROM tasks WHERE url=? AND task_kind='profile_backfill'
+                               AND status IN ('queued','running','retry','awaiting_confirmation')""",
+                              (url,)).fetchone()
+        if existing:
+            return dict(existing), True
+        self.add_blogger(user, db)
+        now, identifier = time.time(), uuid.uuid4().hex
+        db.execute("""INSERT INTO tasks(id,user,url,limit_count,source,next_run,created,task_kind,crawl_mode)
+                      VALUES (?,?,?,0,'profile_backfill',?,?,'profile_backfill',?)""",
+                   (identifier, user, url, now, now, mode))
+        record_coverage(db, user, channel=channel, mode='backfill', state='queued')
+        return dict(db.execute('SELECT * FROM tasks WHERE id=?', (identifier,)).fetchone()), False
 
     @staticmethod
     def _backfill_coverage(db, row, state, *, reason=''):
@@ -432,9 +459,12 @@ class Store:
         record_coverage(db, row['user'], channel=channel, mode='backfill', state=state, stop_reason=reason)
 
     def submit(self, value, limit=0, source='website', db=None, *, repair_targets=()):
-        parsed = target(value)
         if type(limit) is not int or not 0 <= limit <= 10000:
             raise ValueError('无效的下载范围')
+        replies_user = replies_backfill_user(value)
+        if replies_user:
+            return self.backfill_blogger(replies_user, 'replies', db)
+        parsed = target(value)
         if db is None:
             with self.connect() as connection:
                 connection.execute('BEGIN IMMEDIATE')
@@ -463,6 +493,8 @@ class Store:
                 existing = db.execute('SELECT * FROM tasks WHERE id=?', (existing['id'],)).fetchone()
             if repair_targets:
                 self._attach_repair(db, existing, repair_targets)
+            if parsed['post_id'] is None:
+                self._queue_subscription_replies(parsed['user'], source, db)
             return dict(existing), True
         identifier, now = uuid.uuid4().hex, time.time()
         since_id = None
@@ -481,7 +513,18 @@ class Store:
         task = db.execute('SELECT * FROM tasks WHERE id=?', (identifier,)).fetchone()
         if repair_targets:
             self._attach_repair(db, task, repair_targets)
+        if parsed['post_id'] is None:
+            self._queue_subscription_replies(parsed['user'], source, db)
         return dict(task), False
+
+    def _queue_subscription_replies(self, user, source, db):
+        # Only automatic refreshes and manual updates carry the optional replies backfill.
+        if source not in ('scheduled', 'update'):
+            return None
+        row = db.execute('SELECT include_replies FROM subscriptions WHERE user=?', (user,)).fetchone()
+        if not row or not row['include_replies']:
+            return None
+        return self.backfill_blogger(user, 'replies', db)
 
     @staticmethod
     def _attach_repair(db, task, targets):
@@ -490,7 +533,7 @@ class Store:
             first_generation=excluded.first_generation,outcome=NULL WHERE task_repair_targets.outcome IS NOT NULL""",
             ((task['id'], row['id'], row['post_id'], row['path'], task['generation'] + 1) for row in targets))
 
-    def subscribe(self, value, schedule='quarterly'):
+    def subscribe(self, value, schedule='quarterly', include_replies=None):
         parsed = target(value)
         if parsed['post_id']:
             raise ValueError('订阅需要博主主页')
@@ -500,16 +543,30 @@ class Store:
             db.execute("""UPDATE bloggers SET history_status='new' WHERE user=? AND history_status='legacy'
                           AND NOT EXISTS (SELECT 1 FROM subscriptions WHERE user=bloggers.user)""", (parsed['user'],))
             task, duplicate = self.submit(parsed['url'], 0, 'subscription', db)
-            db.execute('''INSERT INTO subscriptions(user,enabled,limit_count,next_run,last_task,schedule)
-                          VALUES (?,?,?,?,?,?) ON CONFLICT(user) DO UPDATE SET enabled=excluded.enabled,
-                          limit_count=0,next_run=excluded.next_run,last_task=excluded.last_task,schedule=excluded.schedule''',
-                       (parsed['user'], schedule != 'once', 0, due, task['id'], schedule))
+            db.execute('''INSERT INTO subscriptions(user,enabled,limit_count,next_run,last_task,schedule,include_replies)
+                          VALUES (?,?,?,?,?,?,?) ON CONFLICT(user) DO UPDATE SET enabled=excluded.enabled,
+                          limit_count=0,next_run=excluded.next_run,last_task=excluded.last_task,schedule=excluded.schedule,
+                          include_replies=CASE WHEN ? IS NULL THEN subscriptions.include_replies ELSE excluded.include_replies END''',
+                       (parsed['user'], schedule != 'once', 0, due, task['id'], schedule,
+                        0 if include_replies is None else int(include_replies), include_replies))
         return task, duplicate
 
-    def edit_subscription(self, user, schedule, enabled=True):
-        due = next_update(schedule)
-        return self.execute('UPDATE subscriptions SET schedule=?,enabled=?,limit_count=0,next_run=? WHERE user=?',
-                            (schedule, enabled and schedule != 'once', due, user))
+    def edit_subscription(self, user, schedule=None, enabled=None, include_replies=None):
+        with self.connect() as db:
+            db.execute('BEGIN IMMEDIATE')
+            row = db.execute('SELECT * FROM subscriptions WHERE user=?', (user,)).fetchone()
+            if not row:
+                return 0
+            current_schedule = row['schedule'] if schedule is None else schedule
+            base_enabled = row['enabled'] if enabled is None else int(bool(enabled))
+            new_enabled = 0 if current_schedule == 'once' else base_enabled
+            due = row['next_run'] if schedule is None else next_update(current_schedule)
+            if include_replies is None:
+                return db.execute('''UPDATE subscriptions SET schedule=?,enabled=?,limit_count=0,next_run=?
+                                     WHERE user=?''', (current_schedule, new_enabled, due, user)).rowcount
+            return db.execute('''UPDATE subscriptions SET schedule=?,enabled=?,limit_count=0,next_run=?,
+                                 include_replies=? WHERE user=?''',
+                              (current_schedule, new_enabled, due, int(include_replies), user)).rowcount
 
     def bulk_subscriptions(self, action, users, schedule=None):
         affected = 0
@@ -549,7 +606,11 @@ class Store:
             dispatch = db.execute("SELECT value FROM settings WHERE key IN ('scheduled_dispatch_after','scheduled_claim_after')").fetchall()
             if any(json.loads(row['value']) > now for row in dispatch):
                 return 0
-            sub = db.execute("SELECT * FROM subscriptions WHERE enabled=1 AND schedule!='once' AND next_run<=? ORDER BY next_run,user LIMIT 1", (now,)).fetchone()
+            sub = db.execute("""SELECT s.* FROM subscriptions s JOIN bloggers b ON b.user=s.user
+                                WHERE s.enabled=1 AND s.schedule!='once'
+                                  AND (s.next_run<=? OR (b.suspend_check_at IS NOT NULL AND b.suspend_check_at<=?))
+                                  AND (b.suspend_check_at IS NULL OR b.suspend_check_at<=?)
+                                ORDER BY s.next_run,s.user LIMIT 1""", (now, now, now)).fetchone()
             if not sub:
                 return 0
             task, duplicate = self.submit(sub['user'], 0, 'scheduled', db)
@@ -573,8 +634,14 @@ class Store:
 
     def _spread_overdue(self, db, now):
         midnight = datetime.fromtimestamp(now, LOCAL_TIME).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
-        rows = [('subscription', row['user']) for row in db.execute("SELECT user FROM subscriptions WHERE enabled=1 AND schedule!='once' AND next_run<?", (midnight,))]
-        rows += [('task', row['id']) for row in db.execute("SELECT id FROM tasks WHERE source='scheduled' AND status IN ('queued','retry') AND next_run<?", (midnight,))]
+        suspended = '''NOT EXISTS (SELECT 1 FROM bloggers b WHERE b.user=%s.user
+                       AND b.suspend_check_at IS NOT NULL AND b.suspend_check_at>?)'''
+        rows = [('subscription', row['user']) for row in db.execute(
+            "SELECT user FROM subscriptions WHERE enabled=1 AND schedule!='once' AND next_run<? AND " +
+            suspended % 'subscriptions', (midnight, now))]
+        rows += [('task', row['id']) for row in db.execute(
+            "SELECT id FROM tasks WHERE source='scheduled' AND status IN ('queued','retry') AND next_run<? AND " +
+            suspended % 'tasks', (midnight, now))]
         for (kind, identifier), due in spread_updates(rows, now, 3):
             if kind == 'subscription':
                 db.execute('UPDATE subscriptions SET next_run=? WHERE user=?', (due, identifier))
@@ -788,7 +855,8 @@ class Store:
                     affected += db.execute('DELETE FROM tasks WHERE id=?', (row['id'],)).rowcount
             return {'affected': affected, 'skipped': len(rows) - affected, 'matched': len(rows)}
 
-    def finish(self, task, result=None, error=None, retry_after=None, cooldown_scope='shared', *, pool=None, auth_reason=None):
+    def finish(self, task, result=None, error=None, retry_after=None, cooldown_scope='shared', *, pool=None,
+               auth_reason=None, account_suspended=False):
         from .media_maintenance import complete_repair, prepare_repair
 
         verified = prepare_repair(self, task) if not error and task['source'] == 'maintenance_repair' else ()
@@ -824,6 +892,22 @@ class Store:
             repair_pending = db.execute('SELECT 1 FROM task_repair_targets WHERE task_id=? AND outcome IS NULL',
                                         (task['id'],)).fetchone()
             if error:
+                if account_suspended and task['post_id'] is None:
+                    check_at = now + SUSPENDED_RECHECK_SECONDS
+                    message = SUSPENDED_TASK_MESSAGE % datetime.fromtimestamp(check_at, LOCAL_TIME).strftime('%Y-%m-%d')
+                    db.execute('''UPDATE tasks SET status='failed',error=?,attempts=0,next_run=?,finished=?,
+                                  cooldown_scope='',cooldown_reason='',cooldown_until=0
+                                  WHERE id=? AND status='running' AND generation=?''',
+                               (message, now, now, task['id'], task['generation']))
+                    db.execute('''UPDATE bloggers SET suspended_at=COALESCE(suspended_at,?),suspend_check_at=?
+                                  WHERE user=?''', (now, check_at, task['user']))
+                    db.execute('UPDATE subscriptions SET next_run=? WHERE user=?', (check_at, task['user']))
+                    db.execute("""UPDATE tasks SET status='cancelled',finished=?,error=?
+                                  WHERE user=? AND id!=? AND source='scheduled'
+                                    AND status IN ('queued','retry')""",
+                               (now, SUSPENDED_MESSAGE, task['user'], task['id']))
+                    self._backfill_coverage(db, task, 'failed', reason='account_suspended')
+                    return
                 account_wait = bool(credential and auth_reason)
                 status = 'retry' if limited or account_wait or task['attempts'] < task['max_attempts'] else 'failed'
                 delay = cooldown_delay if limited else 1 if account_wait else 30 * 2 ** (task['attempts'] - 1)
@@ -860,6 +944,18 @@ class Store:
                             bool(repair_pending), now, bool(repair_pending), bool(repair_pending),
                             task['id'], task['generation'])).rowcount
                 if changed and task['post_id'] is None:
+                    if status == 'succeeded':
+                        previous = db.execute('SELECT suspend_check_at FROM bloggers WHERE user=?',
+                                              (task['user'],)).fetchone()
+                        db.execute('UPDATE bloggers SET suspended_at=NULL,suspend_check_at=NULL WHERE user=?',
+                                   (task['user'],))
+                        # An early manual recheck that succeeds restores the original cadence immediately.
+                        if previous and previous['suspend_check_at'] and previous['suspend_check_at'] > now:
+                            sub = db.execute('SELECT schedule,enabled FROM subscriptions WHERE user=?',
+                                             (task['user'],)).fetchone()
+                            if sub and sub['enabled'] and sub['schedule'] != 'once':
+                                db.execute('UPDATE subscriptions SET next_run=? WHERE user=?',
+                                           (next_update(sub['schedule'], now), task['user']))
                     current = db.execute('SELECT * FROM tasks WHERE id=?', (task['id'],)).fetchone()
                     if current['task_kind'] == 'profile_backfill':
                         self._backfill_coverage(db, current, 'ok')

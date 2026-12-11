@@ -308,7 +308,7 @@ def list_bloggers(store, q='', user='', featured=False, limit=None, offset=0, so
     # Tweet IDs sort by length first; encode that prefix so MAX selects the same latest post in one pass.
     sql = f'''WITH selected AS {materialized}(
                 SELECT b.*,COALESCE(s.enabled,0) subscribed,COALESCE(s.enabled,0) enabled,
-                       s.schedule,s.next_run,s.interval_minutes,s.limit_count,s.last_task
+                       s.schedule,s.next_run,s.interval_minutes,s.limit_count,s.last_task,s.include_replies
                 FROM bloggers b LEFT JOIN subscriptions s ON s.user=b.user{clause}
               ), post_stats AS (
                 SELECT p.user,COUNT(*) post_count,SUM(p.favorite=1) favorite_count,
@@ -354,6 +354,7 @@ def list_bloggers(store, q='', user='', featured=False, limit=None, offset=0, so
     for row in rows:
         row.pop('row_total')
         row.update(extras[row['user'].strip().removeprefix('@').lower()])
+        row['include_replies'] = bool(row.get('include_replies'))
         if subscriptions:
             row['display_name'] = row['display_name'] or row['user']
         else:

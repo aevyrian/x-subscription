@@ -85,6 +85,12 @@ function profileDay(value){
   return `${String(time.getMonth()+1).padStart(2,'0')}-${String(time.getDate()).padStart(2,'0')}`;
 }
 
+function profileFullDay(value){
+  const time=new Date(typeof value==='number'?value*1000:String(value).replace(' ','T'));
+  if(!Number.isFinite(time.getTime()))return '';
+  return `${time.getFullYear()}-${String(time.getMonth()+1).padStart(2,'0')}-${String(time.getDate()).padStart(2,'0')}`;
+}
+
 function profileSchedule(page){
   const plan=page.blogger?.schedule;
   const preferred=settings.default_schedule;
@@ -165,6 +171,7 @@ function profileHeader(page){
     :`<div class="profile-operations"><div class="profile-plan">
       <span class="profile-plan-state${enabled?' is-enabled':''}">${esc(planLabel)}</span>
       <select id="profile-schedule" aria-label="订阅更新频率">${profilePlanOptions(page)}</select>
+      ${repeat?`<label class="profile-replies-option"><input id="profile-include-replies" type="checkbox"${Number(b?.include_replies)?' checked':''}>含博主评论回复</label>`:''}
       ${repeat?profileButton('toggle-plan',enabled?'暂停':'恢复','quiet'):b&&!plan?profileButton('subscribe','开启订阅','quiet'):''}
     </div><div class="profile-actions">
       ${b?profileButton('update',`${icon('refresh')}立即更新`,'primary'):profileButton('subscribe',`${icon('download')}立即抓取并订阅`,'primary')}${menu}
@@ -178,7 +185,7 @@ function profileHeader(page){
     ${b?.bio?`<p class="profile-bio">${esc(b.bio)}</p>`:''}
     ${aliases.length?`<p class="profile-aliases muted">曾用名 ${aliases.map(handle=>'@'+esc(handle)).join('、')}</p>`:''}
     ${note}${stats}${profileCoverage(b?.coverage)}${tools}
-    ${b?`<div class="profile-secondary-actions">${profileButton('backfill','补采覆盖','quiet')}${profileButton('export','导出该博主','quiet')}</div>`:''}`;
+    ${b?`<div class="profile-secondary-actions">${profileButton('backfill','补采覆盖','quiet')}${profileButton('replies','抓取评论回复','quiet')}${profileButton('export','导出该博主','quiet')}</div>`:''}`;
 }
 
 function profileTaskQuery(user,limit,offset,filter){
@@ -191,6 +198,9 @@ function profileTaskQuery(user,limit,offset,filter){
 function profileOwnTasks(data,user){return (data?.items||[]).filter(task=>task.user===user);}
 function profileNotice(page){
   if(page.statusError)return `<p class="profile-message error">下载状态暂时不可用。${profileButton('refresh-tasks','重试','text-button')}</p>`;
+  const recheck=profileNumber(page.blogger?.suspend_check_at);
+  if(recheck>Date.now()/1000)
+    return `<div class="profile-message is-warning" data-profile-suspended><span>已封号暂停 · 预计 ${esc(profileFullDay(recheck))} 复查（15 天周期）</span>${profileButton('update','立即复查','text-button')}</div>`;
   const data=page.taskStatus,items=profileOwnTasks(data,page.user);
   const pending=Math.max(profileNumber(data?.counts?.confirmation),items.filter(item=>item.status==='awaiting_confirmation').length);
   const active=items.filter(item=>PROFILE_ACTIVE_TASKS.includes(item.status));
@@ -363,6 +373,22 @@ function profileBindPlan(page){
   };
 }
 
+function profileBindReplies(page){
+  const checkbox=$('profile-include-replies');
+  if(!checkbox||!page.blogger?.schedule)return;
+  checkbox.onchange=async()=>{
+    const include_replies=checkbox.checked;
+    try{
+      await profileWritePlan(page,checkbox,async()=>{
+        await api(`/subscriptions/${encodeURIComponent(page.user)}`,'PATCH',
+          {schedule:profileSchedule(page),enabled:Boolean(Number(page.blogger.enabled)),include_replies});
+        page.blogger.include_replies=include_replies;
+        toast(include_replies?'已开启同步抓取博主评论回复':'已关闭同步抓取博主评论回复');
+      });
+    }catch(error){checkbox.checked=!include_replies;handleError(error);}
+  };
+}
+
 async function profileRefreshHero(page){
   if(!profileIsCurrent(page))return;
   try{page.blogger=await profileReadBlogger(page);page.bloggerError='';}
@@ -372,6 +398,7 @@ async function profileRefreshHero(page){
   profilePatchElement('profile-hero',profileHeader(page));
   updateProfilePageHead(page);
   profileBindPlan(page);
+  profileBindReplies(page);
 }
 
 async function profileRefreshTasks(page,force=false){
@@ -433,6 +460,7 @@ async function afterRenderProfile(){
   if(!page||!profileIsCurrent(page)||!$('profile-hero'))return;
   updateProfilePageHead(page);
   profileBindPlan(page);
+  profileBindReplies(page);
   page.signal?.addEventListener('abort',()=>clearTimeout(page.timer),{once:true});
   $('profile-task-dialog')?.addEventListener?.('cancel',event=>{if(page.taskBusy)event.preventDefault();});
   $('profile-delete-dialog')?.addEventListener?.('cancel',event=>{if(page.deleteBusy)event.preventDefault();});
@@ -617,6 +645,17 @@ async function handleProfileAction(button){
           profileNotify(data);
           if(profileIsCurrent(page))await profileRefreshTasks(page,true);
         }finally{page.backfillBusy=false;}
+      }
+      break;
+    case 'profile-replies':
+      if(page.blogger&&!page.repliesBusy){
+        page.repliesBusy=true;
+        try{
+          const data=await api(`/bloggers/${encodeURIComponent(page.user)}/backfill`,'POST',{channel:'replies'});
+          window.xarchiveQueue?.notifyQueued?.(data);
+          toast(data.duplicate?'已有评论回复抓取任务，未重复添加':'已提交抓取博主评论回复');
+          if(profileIsCurrent(page))await profileRefreshTasks(page,true);
+        }finally{page.repliesBusy=false;}
       }
       break;
     case 'profile-export':

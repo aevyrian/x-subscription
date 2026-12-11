@@ -346,7 +346,16 @@ function managementDirectoryFields(view){
     ${managementSelect(view,'sort','排序',managementSorts[view],managementSort(view))}
   </div>`;
 }
+function managementSuspendedNote(item){
+  const check=managementNumber(item.suspend_check_at);
+  if(!check||check<=Date.now()/1000)return '';
+  const time=new Date(check*1000);
+  const day=Number.isFinite(time.getTime())?`${time.getFullYear()}-${String(time.getMonth()+1).padStart(2,'0')}-${String(time.getDate()).padStart(2,'0')}`:'';
+  return `已封号暂停 · 预计 ${day} 复查（15 天周期）`;
+}
 function managementIssue(item,link=false){
+  const suspended=managementSuspendedNote(item);
+  if(suspended)return `<span class="management-warning" title="${esc(suspended)}">已封号暂停</span>`;
   const failures=managementNumber(item.failed_tasks),status=item.latest_task_status||item.active_task?.status;
   if(!failures&&!item.needs_attention)return '';
   const reason=item.latest_task_error||item.active_task?.error;

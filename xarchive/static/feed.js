@@ -214,6 +214,13 @@ function searchBloggerCard(blogger){
   const schedule = blogger.schedule === 'daily' ? '每天（旧计划）' : cadence[blogger.schedule] || '未设计划';
   const next = !blogger.schedule ? '未设计划' : blogger.schedule === 'once' ? '不自动更新' : !blogger.enabled ? '已暂停' : date(blogger.next_run);
   const active = blogger.active_task;
+  const check = Number(blogger.suspend_check_at) || 0;
+  let suspended = '';
+  if (check > Date.now() / 1000) {
+    const time = new Date(check * 1000);
+    const day = Number.isFinite(time.getTime()) ? `${time.getFullYear()}-${String(time.getMonth() + 1).padStart(2, '0')}-${String(time.getDate()).padStart(2, '0')}` : '';
+    suspended = `已封号暂停 · 预计 ${day} 复查（15 天周期）`;
+  }
   return `<article class="feed-person-result">
     <header class="feed-byline"><button class="feed-avatar" data-action="user" data-user="${user}" aria-label="浏览 @${user} 的归档">${avatar(blogger.user,blogger.display_name)}</button>
       <div class="feed-person"><button class="feed-name" data-action="user" data-user="${user}">${esc(blogger.display_name || blogger.user)}</button><span class="feed-caption">@${user}</span></div>
@@ -227,6 +234,7 @@ function searchBloggerCard(blogger){
       <button data-action="plan-user" data-user="${user}">计划</button><button data-action="user-tasks" data-user="${user}">任务</button></div>
       <dl class="feed-archive-facts"><div><dt>更新频率</dt><dd>${esc(schedule)}</dd></div><div><dt>最近成功更新</dt><dd>${blogger.last_success_at ? esc(date(blogger.last_success_at)) : '暂无记录'}</dd></div>
       <div><dt>下次计划</dt><dd>${esc(next)}</dd></div><div><dt>内容收录到</dt><dd>${blogger.last_post_at ? esc(date(blogger.last_post_at)) : '暂无记录'}</dd></div></dl>
+      ${suspended ? `<p class="feed-note">${esc(suspended)}</p>` : ''}
       ${active ? `<p class="feed-note"><strong>当前任务</strong>${esc(statuses[active.status] || active.status)}${active.error ? ' · ' + esc(active.error) : ''}</p>` : ''}
       ${blogger.note ? `<p class="feed-note"><strong>博主备注</strong>${esc(blogger.note)}</p>` : ''}
     </details>

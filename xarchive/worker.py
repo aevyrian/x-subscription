@@ -24,11 +24,13 @@ class HistoryConfirmation(Exception):
 class DownloadError(Exception):
     """Only safe, deliberately classified messages may leave the engine."""
 
-    def __init__(self, message, *, retry_after=None, cooldown_scope='shared', auth_reason=None):
+    def __init__(self, message, *, retry_after=None, cooldown_scope='shared', auth_reason=None,
+                 account_suspended=False):
         super().__init__(message)
         self.retry_after = retry_after
         self.cooldown_scope = cooldown_scope
         self.auth_reason = auth_reason
+        self.account_suspended = account_suspended
 
 
 class Worker:
@@ -133,6 +135,7 @@ class Worker:
     def _run(self, task, lane):
         result = error = retry_after = None
         cooldown_scope, deferred, auth_reason = 'shared', None, None
+        account_suspended = False
         was_interrupted = False
         try:
             if self.stop_event.is_set():
@@ -150,6 +153,7 @@ class Worker:
         except DownloadError as exc:
             error, retry_after = str(exc), exc.retry_after
             cooldown_scope, auth_reason = exc.cooldown_scope, exc.auth_reason
+            account_suspended = exc.account_suspended
         except Exception:
             # Engine exceptions can contain credentials: expose only the exception category.
             log.error('Task failed unexpectedly; task=%s', task['id'])
@@ -168,7 +172,8 @@ class Worker:
                                           WHERE id=? AND status='running' AND generation=?""", (time.time(), task['id'], task['generation']))
                 else:
                     self.store.finish(task, result=result, error=error, retry_after=retry_after,
-                                      cooldown_scope=cooldown_scope, pool=self.pool, auth_reason=auth_reason)
+                                      cooldown_scope=cooldown_scope, pool=self.pool, auth_reason=auth_reason,
+                                      account_suspended=account_suspended)
                 break
             except Exception:
                 log.error('Task state could not be saved; task=%s; retrying', task['id'])
