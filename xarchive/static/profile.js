@@ -173,10 +173,12 @@ function profileHeader(page){
       <select id="profile-schedule" aria-label="订阅更新频率">${profilePlanOptions(page)}</select>
       ${repeat?`<label class="profile-replies-option"><input id="profile-include-replies" type="checkbox"${Number(b?.include_replies)?' checked':''}>含博主评论回复</label>`:''}
       ${repeat?profileButton('toggle-plan',enabled?'暂停':'恢复','quiet'):b&&!plan?profileButton('subscribe','开启订阅','quiet'):''}
-    </div><div class="profile-actions">
-      ${b?profileButton('update',`${icon('refresh')}立即更新`,'primary'):profileButton('subscribe',`${icon('download')}立即抓取并订阅`,'primary')}${menu}
     </div></div>`;
-  return `<div class="profile-identity">${avatar(user,b?.display_name)}<div class="profile-person">
+  return `<div class="profile-banner" aria-hidden="true"></div>
+    <div class="profile-identity">${avatar(user,b?.display_name)}
+    ${bloggerError?'':`<div class="profile-actions">
+      ${b?profileButton('update',`${icon('refresh')}立即更新`,'primary'):profileButton('subscribe',`${icon('download')}立即抓取并订阅`,'primary')}${menu}
+    </div>`}<div class="profile-person">
     <div class="profile-title"><h2>${esc(name)}</h2>${star}</div>
     <p class="profile-byline">${name!==handle?`<span>${esc(handle)}</span>`:''}
     <a href="https://x.com/${esc(user)}" target="_blank" rel="noopener noreferrer">X 原主页 ${icon('external')}</a></p>

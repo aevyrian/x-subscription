@@ -398,7 +398,7 @@
     if (!slot) { s.rail = undefined; return; }
     if (s.rail?.slot !== slot) {
       const root = element('div','rail');
-      const count = element('p','rail-count'), notice = element('p','notice'), list = element('ul','list');
+      const count = element('summary','rail-count'), notice = element('p','notice'), list = element('ul','list');
       const outsideOpen = slot.parentElement?.querySelector('[data-action="all-tasks"]');
       const open = outsideOpen || element('button','rail-open','打开下载页'), reminder = element('button','new');
       const reload = element('button','reload','重试读取');
@@ -406,7 +406,9 @@
       reminder.onclick = acknowledgeArchive;
       reload.onclick = () => request(s,'tasks');
       notice.setAttribute('role','status');
-      root.append(count,list,notice,reminder,reload);
+      const overview = element('details','overview');
+      overview.append(count,list);
+      root.append(overview,notice,reminder,reload);
       if(!outsideOpen)root.append(open);
       slot.replaceChildren(root);
       s.rail = {slot,root,count,notice,list,open,reminder,reload,rows:new Map()};

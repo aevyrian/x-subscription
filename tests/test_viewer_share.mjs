@@ -419,7 +419,11 @@ test('分享页从 token 接口读取，下载和放大保持与媒体顺序一�
   assert.match(gallery.children[0].querySelector('.shared-download').href, /\/media\/1\?download=true$/);
   gallery.emit('click', {target: gallery.children[1].querySelector('.shared-expand')});
   assert.equal(node('stage').querySelector('video').src, second);
-  assert.equal(node('info').hidden, true);
+  assert.equal(node('info').hidden, false);
+  assert.equal(node('content').textContent, payload.content);
+  assert.equal(node('author-text').textContent, payload.display_name + ' @alice');
+  for (const control of ['favorite','edit','post']) assert.equal(node(control).hidden, true);
+  assert.deepEqual(requests, ['/s/' + token + '/data']);
 });
 
 test('分享页不把异常作者或其他路径的附件变成链接', async () => {
@@ -442,7 +446,7 @@ test('分享页不把异常作者或其他路径的附件变成链接', async ()
 
 test('分享页四项静态资源已换版本，保留禁止索引和外链 CSP 约束', () => {
   for (const file of ['viewer.js', 'viewer.css', 'share.js', 'share.css']) {
-    assert.ok(shareHtml.includes('"/static/' + file + '?v=20261213-x12"'), file);
+    assert.ok(shareHtml.includes('"/static/' + file + '?v=20261213-x13"'), file);
   }
   assert.match(shareHtml, /name="robots" content="noindex,nofollow"/);
   assert.doesNotMatch(shareHtml, /\s(?:style|on\w+)=|<(?:script|style)>/i);

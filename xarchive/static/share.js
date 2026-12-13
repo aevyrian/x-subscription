@@ -1,5 +1,10 @@
 'use strict';
 
+try {
+  const theme = localStorage.getItem('xarchive_theme');
+  if (['light', 'dark', 'system'].includes(theme)) document.documentElement.dataset.theme = theme;
+} catch { /* Storage may be disabled on the public origin. */ }
+
 const sharedPost = document.getElementById('shared-post');
 const shareStatus = document.getElementById('share-status');
 const sharedAttachment = document.getElementById('shared-attachment');
@@ -75,9 +80,13 @@ async function loadSharedPost() {
       sharedMedia.replaceChildren(...items.map((item, index) => renderSharedAttachment(item, index, items.length)));
       document.getElementById('shared-media-count').textContent = items.length + ' 项';
       document.querySelector('.shared-gallery').hidden = false;
+      const viewerItems = items.map(({kind, url}) => ({
+        kind, url, displayName: name, user: post.user, postedAt: post.posted_at,
+        content: post.content, postUrl: source.hidden ? '' : source.href
+      }));
       sharedMedia.addEventListener('click', event => {
         const button = event.target.closest('button[data-index]');
-        if (button) openMedia(items, Number(button.dataset.index));
+        if (button) openMedia(viewerItems, Number(button.dataset.index));
       });
     }
     shareStatus.hidden = true;

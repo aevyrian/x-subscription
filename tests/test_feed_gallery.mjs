@@ -11,11 +11,12 @@ for (const [attribute, files] of [
 ]) {
   const matched = [...index.matchAll(new RegExp(attribute + '="/static/([^"?]+)\\?v=\\d{8}(?:v|-x)\\d+"([^>]*)>', 'g'))];
   assert.deepEqual(matched.map(match => match[1]), files);
-  assert.ok(matched.every(match => match[0].includes('?v=20261213-x12"')));
+  assert.ok(matched.every(match => match[0].includes('?v=20261213-x13"')));
   if (attribute === 'src') assert.ok(matched.every(match => /\bdefer\b/.test(match[2])));
 }
 assert.equal((index.match(/<header id="view-header" class="masthead">/g) || []).length, 1);
-assert.match(index, /id="view-header"[^]*?id="home-mobile-head"[^]*?id="page-head"[^]*?id="archive-filters" class="x-tab-bar archive-controls"[^]*?class="x-tabs feed-tabs"[^]*?<\/header>\s*<div class="workspace">[^]*?id="applied-filters"[^>]*\bhidden/);
+assert.match(index, /id="view-header"[^]*?id="page-head"[^]*?id="home-mobile-head"[^]*?id="archive-filters" class="x-tab-bar archive-controls"[^]*?class="x-tabs feed-tabs"[^]*?<\/header>\s*<div class="workspace">[^]*?id="applied-filters"[^>]*\bhidden/);
+assert.match(index, /<div class="x-assist-inner">\s*<button id="rail-command-trigger"/);
 assert.match(index, /id="queue-anchor" class="xa-queue-anchor x-rail-end"[^]*?id="rail-more"[^]*?id="settings-menu"[^]*?id="queue-trigger"/);
 const desktopNav = index.match(/<nav aria-label="主导航"[^]*?<\/nav>/)[0];
 assert.equal([...desktopNav.matchAll(/data-nav=/g)].length,8);
@@ -461,20 +462,30 @@ assert.match(feedCss, /\.wall-ratio\s*\{[^}]*width:\s*100%[^}]*height:\s*auto/);
 const columns = [...feedCss.matchAll(/@media \(min-width: (\d+)px\)\s*\{\s*\.gallery-wall\s*\{\s*--wall-columns:\s*(\d+)/g)];
 assert.match(feedCss, /\.gallery-wall\s*\{\s*--wall-columns:\s*2\s*;/);
 assert.deepEqual([390, 820, 1440, 1680, 1920, 3840].map(width => Number(columns.findLast(([, min]) => width >= Number(min))?.[2] ?? 2)), [2, 3, 4, 5, 5, 6]);
-const light = palette(themeCss.match(/:root, :root\[data-theme="light"\]\s*\{([^}]+)\}/)[1]);
-const systemDark = palette(themeCss.match(/@media\s*\(prefers-color-scheme:\s*dark\)\s*\{\s*:root:not\(\[data-theme="light"\]\)\s*\{([^}]+)\}/)?.[1] || '');
-const manualDark = palette(themeCss.match(/:root\[data-theme="dark"\][^{]*\{([^}]+)\}/)?.[1] || '');
+const sharedCss = staticFile('viewer.css');
+const light = palette(sharedCss.match(/:root, :root\[data-theme="light"\]\s*\{([^}]+)\}/)[1]);
+const systemDark = palette(sharedCss.match(/@media\s*\(prefers-color-scheme:\s*dark\)\s*\{\s*:root:not\(\[data-theme="light"\]\)\s*\{([^}]+)\}/)?.[1] || '');
+const manualDark = palette(sharedCss.match(/:root\[data-theme="dark"\][^{]*\{([^}]+)\}/)?.[1] || '');
 for (const color of ['bg', 'text', 'soft', 'muted', 'line', 'edge', 'hover', 'link', 'green', 'red', 'amber', 'glass', 'veil']) {
   const token = '--x-' + color;
   assert.ok(light[token] && !light[token].includes('light-dark('), token);
   assert.ok(manualDark[token] && manualDark[token] !== light[token], token);
   assert.equal(systemDark[token], manualDark[token], token);
 }
-assert.match(themeCss, /--canvas:\s*var\(--x-bg\)/);
-assert.match(themeCss, /--accent:\s*var\(--x-link\)/);
-assert.equal(light['--x-bg'],'#fff');assert.equal(manualDark['--x-bg'],'#000');
+assert.match(sharedCss, /--canvas:\s*var\(--x-bg\)/);
+assert.match(sharedCss, /--accent:\s*var\(--x-link\)/);
+assert.equal(light['--x-bg'],'#fff');assert.equal(light['--x-blue'],'#1d9bf0');
+for (const [key, dark, day] of [
+  ['bg','#000','#fff'], ['soft','#16181c','#f7f9f9'], ['line','#2f3336','#eff3f4'],
+  ['text','#e7e9ea','#0f1419'], ['muted','#71767b','#536471']
+]) {
+  assert.equal(manualDark['--x-'+key], 'var(--dark-'+key+')');
+  assert.equal(light['--dark-'+key], dark);
+  assert.equal(light['--x-'+key], day);
+}
+assert.match(index, /<html[^>]*data-theme="dark"/);
 for(const name of ['app.js','feed.js'])assert.doesNotMatch(staticFile(name),/\sstyle\s*=|\.style(?:\.|\[)/i);
-assert.match(themeCss, /:root\[data-theme="light"\]\s*\{\s*color-scheme:\s*light/);
+assert.match(sharedCss, /:root\[data-theme="light"\]\s*\{\s*color-scheme:\s*light/);
 assert.match(staticFile('index.html'), /删除归档记录和本地新下载媒体[^<]*只读旧媒体文件不会被删除[^<]*取消[^<]*保留任务记录[^<]*稍后重试/);
 
 run(`fixturePosts=Array.from({length:32},(_,i)=>({...sample,id:String(i+1),favorite:true}));
@@ -587,9 +598,9 @@ for (const [url, tabs, title, add, bookmarks] of [
   location.search=url;
   await run('route()');
   assert.equal(node('archive-filters').hidden,!tabs,url);
-  assert.equal(node('page-head').hidden,tabs,url);
+  assert.equal(node('page-head').hidden,false,url);
   assert.equal(node('home-mobile-head').hidden,Boolean(url),url);
-  assert.equal(node('assist-inner').hidden,Boolean(url),url);
+  assert.equal(node('rail-export-card').hidden,!tabs&&!bookmarks,url);
   assert.equal(node('page-title').textContent,title,url);
   assert.equal(node('page-add').hidden,!add,url);
   assert.equal(node('page-export-bookmarks').hidden,!bookmarks,url);

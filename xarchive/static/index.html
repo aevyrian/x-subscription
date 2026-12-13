@@ -1,26 +1,26 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-theme="dark">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
   <title>拾存 · 私人归档</title>
   <link rel="icon" href="data:,">
-  <link rel="stylesheet" href="/static/style.css?v=20261213-x12">
-  <link rel="stylesheet" href="/static/feed.css?v=20261213-x12">
-  <link rel="stylesheet" href="/static/profile.css?v=20261213-x12">
-  <link rel="stylesheet" href="/static/management.css?v=20261213-x12">
-  <link rel="stylesheet" href="/static/queue.css?v=20261213-x12">
-  <link rel="stylesheet" href="/static/viewer.css?v=20261213-x12">
-  <link rel="stylesheet" href="/static/x-theme.css?v=20261213-x12">
-  <script src="/static/viewer.js?v=20261213-x12" defer></script>
-  <script src="/static/video_player.js?v=20261213-x12" defer></script>
-  <script src="/static/feed.js?v=20261213-x12" defer></script>
-  <script src="/static/profile.js?v=20261213-x12" defer></script>
-  <script src="/static/export_studio.js?v=20261213-x12" defer></script>
-  <script src="/static/management.js?v=20261213-x12" defer></script>
-  <script src="/static/queue.js?v=20261213-x12" defer></script>
-  <script src="/static/app.js?v=20261213-x12" defer></script>
+  <link rel="stylesheet" href="/static/style.css?v=20261213-x13">
+  <link rel="stylesheet" href="/static/feed.css?v=20261213-x13">
+  <link rel="stylesheet" href="/static/profile.css?v=20261213-x13">
+  <link rel="stylesheet" href="/static/management.css?v=20261213-x13">
+  <link rel="stylesheet" href="/static/queue.css?v=20261213-x13">
+  <link rel="stylesheet" href="/static/viewer.css?v=20261213-x13">
+  <link rel="stylesheet" href="/static/x-theme.css?v=20261213-x13">
+  <script src="/static/viewer.js?v=20261213-x13" defer></script>
+  <script src="/static/video_player.js?v=20261213-x13" defer></script>
+  <script src="/static/feed.js?v=20261213-x13" defer></script>
+  <script src="/static/profile.js?v=20261213-x13" defer></script>
+  <script src="/static/export_studio.js?v=20261213-x13" defer></script>
+  <script src="/static/management.js?v=20261213-x13" defer></script>
+  <script src="/static/queue.js?v=20261213-x13" defer></script>
+  <script src="/static/app.js?v=20261213-x13" defer></script>
 </head>
 <body>
   <p id="startup" class="startup loading-state" role="status">正在打开归档…</p>
@@ -70,15 +70,14 @@
     </aside>
     <main id="main-content" class="x-main" tabindex="-1">
     <header id="view-header" class="masthead">
-      <div id="home-mobile-head" class="x-home-mobile-head" hidden>
-        <button id="command-trigger" class="icon-button" type="button" aria-label="搜索归档、标签或博主" aria-haspopup="dialog" aria-controls="command-dialog" aria-keyshortcuts="Control+K Meta+K"><span data-icon="search"></span></button>
-        <a class="x-mobile-logo" href="/" aria-label="拾存首页"><span data-icon="x-logo"></span></a>
-        <button id="sidebar-add" class="icon-button" type="button" data-action="add" aria-label="添加下载"><span data-icon="plus"></span></button>
-      </div>
       <div id="page-head" class="x-page-head" hidden>
         <button id="profile-back" class="icon-button" type="button" data-action="profile-back" aria-label="返回博主" hidden><span data-icon="back"></span></button>
         <h1 id="page-title">首页</h1>
         <div id="page-head-actions" class="x-page-head-actions">
+          <div id="home-mobile-head" class="x-home-mobile-head" hidden>
+            <button id="command-trigger" class="icon-button" type="button" aria-label="搜索归档、标签或博主" aria-haspopup="dialog" aria-controls="command-dialog" aria-keyshortcuts="Control+K Meta+K"><span data-icon="search"></span></button>
+            <button id="sidebar-add" class="icon-button" type="button" data-action="add" aria-label="添加下载"><span data-icon="plus"></span></button>
+          </div>
           <button id="page-add" class="quiet" type="button" data-action="add" hidden><span data-icon="plus"></span>添加</button>
           <button id="page-export-bookmarks" class="quiet" type="button" data-action="export-bookmarks" aria-label="导出全部书签" hidden><span data-icon="sparkle"></span>导出</button>
         </div>
@@ -141,7 +140,7 @@
 
         <section id="task-controls" class="task-controls" aria-label="任务管理" hidden>
           <section id="task-sync" class="x-section" aria-labelledby="task-sync-title">
-            <h2 id="task-sync-title">下载与同步</h2>
+            <h2 id="task-sync-title" class="sr-only">下载与同步</h2>
             <div id="rail-tasks-slot"><p class="muted">正在读取任务状态…</p></div>
             <button type="button" class="text-button" data-action="all-tasks">查看全部任务</button>
           </section>
@@ -178,7 +177,7 @@
     </div>
     </main>
     <aside class="x-assist" aria-label="归档快捷工具">
-      <div class="x-assist-inner" hidden>
+      <div class="x-assist-inner">
         <button id="rail-command-trigger" type="button" class="x-search" aria-haspopup="dialog" aria-controls="command-dialog" aria-keyshortcuts="Control+K Meta+K"><span data-icon="search"></span><span>搜推文 / @博主 / #标签</span><kbd>Ctrl K</kbd></button>
         <section class="x-assist-section"><h2>星标博主</h2><div id="rail-featured"><p class="muted">正在读取星标博主…</p></div><button type="button" class="x-assist-link" data-action="pick-featured">查看星标博主</button></section>
         <section id="rail-export-card" class="x-assist-section">

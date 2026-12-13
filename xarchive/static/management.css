@@ -1,6 +1,15 @@
 /* Download queue, subscription plans, blogger directory and settings. */
 .task-controls, #task-sync, .tasks-view #content, .plan-list, .settings-layout { min-width: 0; background: var(--canvas); }
 .task-controls, .plan-list, #task-sync { border-block-end: 1px solid var(--line); }
+#task-sync {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  padding-block: 8px;
+}
+#rail-tasks-slot { flex: 1 1 200px; min-width: 0; }
+#task-sync:has(details[open]) #rail-tasks-slot { flex-basis: 100%; }
 .task-filter-toolbar, .task-bulk-toolbar, .directory-toolbar, .plan-toolbar {
   display: flex;
   align-items: center;
@@ -8,41 +17,17 @@
   flex-wrap: wrap;
   gap: .55rem 1rem;
   min-height: 3.5rem;
-  padding: .65rem 1.15rem;
+  padding: .65rem var(--x-gutter);
 }
-.task-filter-tabs, .directory-tabs {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: .2rem;
-}
-.task-filter-tabs button, .directory-tabs button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: .3rem;
-  padding: .45rem .7rem;
-  border: 0;
-  border-radius: 0;
-  position: relative;
-  background: transparent;
-  color: var(--muted);
-  font-size: .83rem;
-  white-space: nowrap;
-}
-.task-filter-tabs button:hover, .directory-tabs button:hover,
-.settings-nav button:hover { color: var(--ink); background: var(--hover); }
-.task-filter-tabs button.active, .directory-tabs button[aria-pressed="true"] { color: var(--ink); font-weight: 650; }
-:is(.task-filter-tabs button.active, .directory-tabs button[aria-pressed="true"])::after {
-  content: ""; position: absolute; inset: auto 20% 0; block-size: 3px; border-radius: 999px; background: var(--blue);
-}
+.task-filter-tabs, .directory-tabs { flex: 1 1 100%; }
+.task-filter-tabs button { gap: 4px; }
 .task-filter-tabs button span { color: var(--muted); font-size: .72rem; font-variant-numeric: tabular-nums; }
 .task-search {
   display: flex;
   align-items: center;
   gap: .4rem;
   min-width: 0;
-  width: min(15rem,100%);
+  width: 100%;
   padding: 0 .65rem;
   border: 1px solid var(--edge);
   border-radius: 999px;
@@ -92,7 +77,7 @@
 .plan-actions .danger:is(:hover,:focus-visible) { color: var(--red); }
 .task-queue-notice {
   margin: 0;
-  padding: .7rem 1.15rem;
+  padding: .7rem var(--x-gutter);
   background: var(--surface);
   color: var(--gold);
   font-size: .85rem;
@@ -102,7 +87,7 @@
   grid-template-columns: 2.1rem minmax(8rem,.85fr) minmax(8rem,1.3fr) auto auto;
   gap: .75rem;
   align-items: center;
-  padding: 1rem 1.15rem;
+  padding: 1rem var(--x-gutter);
 }
 .task-card > *, .plan-columns > * { min-width: 0; }
 .task-card+.task-card, .plan-row+.plan-row {
@@ -145,30 +130,12 @@
 .task-identity .task-meta, .task-result .task-meta { margin-top: .2rem; }
 .task-result p { font-size: .83rem; }
 .task-row-actions { justify-content: flex-end; }
-.task-card .badge, .plan-status .badge, .task-detail-result .badge {
-  justify-self: start;
-  display: inline-flex;
-  align-items: center;
-  gap: .36rem;
-  padding: 0;
-  background: transparent;
-  color: var(--muted);
-  font-size: .76rem;
-  font-weight: 550;
-  white-space: nowrap;
-}
-.task-card .badge::before, .plan-status .badge::before, .task-detail-result .badge::before {
-  content: "";
-  width: .38rem;
-  height: .38rem;
-  border-radius: 50%;
-  background: currentColor;
-}
+.task-card .badge, .plan-status .badge { justify-self: start; }
 .task-card .badge.running, .task-detail-result .badge.running { color: var(--accent); }
 .task-card .badge.succeeded, .task-detail-result .badge.succeeded, .plan-status .badge.plan-enabled { color: var(--green); }
 :is(.task-card, .task-detail-result) .badge.failed { color: var(--red); }
 :is(.task-card, .task-detail-result) :is(.badge.retry, .badge.awaiting_confirmation) { color: var(--gold); }
-.task-message { padding: 1.6rem 1.15rem; }
+.task-message { padding: 1.6rem var(--x-gutter); }
 .task-message h2 { margin: 0; font-size: 1rem; }
 .task-message p { margin: .45rem 0 .85rem; font-size: .85rem; }
 .task-dialog { max-width: min(32rem,calc(100vw - 2rem)); }
@@ -185,12 +152,12 @@
 .task-detail-note { margin: .75rem 0 0; font-size: .76rem; }
 
 .plan-toolbar { border-bottom: 1px solid var(--line); }
-.directory-list { display: grid; gap: 1rem; min-width: 0; }
+.directory-list { display: grid; gap: 0; min-width: 0; }
 .directory-toolbar, .directory-featured {
   background: var(--canvas);
   border-block-end: 1px solid var(--line);
 }
-.directory-featured { padding: 1rem 1.15rem .65rem; min-width: 0; }
+.directory-featured { padding: 1rem var(--x-gutter) .65rem; min-width: 0; }
 .directory-featured h2, .plan-group h2, .management-library h3 {
   margin: 0;
   font-size: .96rem;
@@ -211,15 +178,14 @@
 .directory-featured-track .directory-identity {
   width: 100%;
   height: 100%;
-  padding: .55rem;
-  background: var(--canvas);
-  border: 1px solid var(--edge);
+  padding: 8px;
+  background: var(--soft);
+  border-radius: var(--control-radius);
 }
 .directory-featured-track .avatar { width: 2rem; height: 2rem; }
 .directory-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit,minmax(min(100%,16rem),1fr));
-  gap: .75rem;
+  grid-template-columns: minmax(0,1fr);
 }
 .directory-row {
   display: grid;
@@ -227,8 +193,8 @@
   align-items: start;
   align-content: start;
   gap: .35rem .5rem;
-  padding: .85rem;
-  border: 1px solid var(--line);
+  padding: 12px var(--x-gutter);
+  border-block-end: 1px solid var(--line);
   background: var(--canvas);
 }
 .directory-row .directory-identity { justify-self: stretch; align-items: flex-start; }
@@ -237,6 +203,7 @@
 .directory-row > .plan-actions { grid-column: 1/-1; justify-content: flex-start; }
 .directory-identity {
   display: inline-flex;
+  justify-content: flex-start;
   justify-self: start;
   align-items: center;
   gap: .7rem;
@@ -271,7 +238,7 @@
   grid-template-columns: minmax(10rem,1.15fr) minmax(7rem,.55fr) minmax(8rem,.65fr) auto;
   align-items: center;
   column-gap: 1rem;
-  padding-inline: 1.15rem;
+  padding-inline: var(--x-gutter);
 }
 .plan-columns-heading {
   padding-block: .48rem;
@@ -282,7 +249,7 @@
 .plan-columns-heading span:last-child { text-align: right; }
 .plan-row { padding-block: .75rem; }
 .plan-group h2 {
-  padding: .6rem 1.15rem;
+  padding: .6rem var(--x-gutter);
   border-block: 1px solid var(--line);
   background: var(--canvas);
 }
@@ -336,14 +303,14 @@
 .settings-results button span { color: var(--muted); font-size: .8125rem; }
 .setting-search-hit { outline: 2px solid var(--x-focus,var(--accent)); outline-offset: 2px; scroll-margin-block: 76px; }
 .settings-back { display: none; }
-.settings-layout :is(button,select,input:not([type="checkbox"]),summary,.install-script) { min-block-size: 40px; }
+.settings-layout :is(button,select,input:not([type="checkbox"]),summary,.install-script) { min-block-size: var(--x-control-height); }
 .settings-layout :is(summary,.install-script) { align-content: center; }
 .settings-layout :is(input:not([type="checkbox"]),textarea,select,.settings-results button) { border-color: var(--x-edge,var(--muted)); }
 .settings-layout #analysis-connections .x-field { display: grid; gap: 4px; }
 .settings-layout #analysis-connections .x-field :is(input,select,textarea) { width: 100%; }
 .task-bulk-selected,.task-bulk-filtered { min-inline-size: 0; }
 .task-bulk-selected { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
-.task-bulk-actions :is(button,summary), .task-select-label { min-block-size: 40px; }
+.task-bulk-actions :is(button,summary), .task-select-label { min-block-size: var(--x-control-height); }
 .task-bulk-actions { gap: 8px 12px; }
 .task-bulk-filtered summary { align-content: center; color: var(--accent); cursor: pointer; }
 .task-bulk-filtered .field-help { margin: 0 0 8px; }
@@ -364,7 +331,7 @@
 .task-bulk-confirm-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .task-select-label { min-inline-size: 40px; display: inline-grid; place-items: center; flex: none; cursor: pointer; }
 .task-select-label input { inline-size: 16px; block-size: 16px; margin: 0; accent-color: var(--accent); }
-.task-card .task-row-actions button, .task-controls :is(input,button) { min-block-size: 40px; }
+.task-card .task-row-actions button, .task-controls :is(input,button) { min-block-size: var(--x-control-height); }
 .settings-nav { display: grid; align-content: start; gap: .15rem; padding: .7rem; border-inline-end: 1px solid var(--line); }
 .settings-nav button {
   display: flex;
@@ -381,7 +348,7 @@
 }
 .settings-nav .icon { width: .8rem; height: .8rem; }
 .settings-panel, .settings-search { min-width: 0; background: var(--canvas); }
-.settings-heading { padding: 1.35rem var(--x-gutter, 16px) 1.15rem; border-bottom: 1px solid var(--line); }
+.settings-heading { padding: 1.35rem var(--x-gutter, 16px) var(--x-gutter); border-bottom: 1px solid var(--line); }
 .settings-heading h2 { margin: 0; font-size: 1.18rem; font-weight: 650; }
 .settings-heading p, .field-help, .backup-note p {
   margin: .35rem 0 0;
@@ -415,7 +382,7 @@
 }
 .settings-body label.check-label { margin: .35rem 0 0; font-size: .83rem; }
 .check-label input { width: 1rem; height: 1rem; margin: 0; accent-color: var(--accent); }
-.settings-field { width: 100%; margin-top: .7rem; padding-top: 1.15rem; border-top: 1px solid var(--line); }
+.settings-field { width: 100%; margin-top: .7rem; padding-top: var(--x-gutter); border-top: 1px solid var(--line); }
 .scope-details { font-size: .82rem; }
 .scope-details summary { cursor: pointer; color: var(--muted); }
 .setting-status { display: inline-flex; align-items: center; gap: .25rem; color: var(--muted); font-size: .72rem; font-weight: 500; }
@@ -445,8 +412,6 @@
   background: var(--soft);
   text-align: center;
 }
-.task-filter-tabs button.active { color: var(--accent); background: var(--selected-bg); }
-.task-filter-tabs button.active span { color: inherit; background: var(--surface); }
 .task-queue-notice { background: var(--gold-bg); font-variant-numeric: tabular-nums; }
 .task-progress {
   --progress-track: var(--soft);
@@ -536,7 +501,7 @@
   display: flex;
   align-items: center;
   min-height: 3rem;
-  padding: .5rem 1.15rem;
+  padding: .5rem var(--x-gutter);
   border-bottom: 1px solid var(--line);
   background: var(--soft);
 }
@@ -566,7 +531,7 @@
   align-items: center;
   justify-content: space-between;
   gap: .55rem 1rem;
-  padding: .65rem 1.15rem;
+  padding: .65rem var(--x-gutter);
   border-bottom: 1px solid var(--line);
   background: var(--selected-bg);
   color: var(--ink);
@@ -610,7 +575,7 @@
   background: var(--soft);
 }
 .library-stats-grid dt { color: var(--muted); font-size: .78rem; }
-.library-stats-grid dd { margin: .25rem 0 0; color: var(--ink); font-size: clamp(1.15rem,2.1vw,1.65rem); font-variant-numeric: tabular-nums; font-weight: 640; overflow-wrap: anywhere; }
+.library-stats-grid dd { margin: .25rem 0 0; color: var(--ink); font-size: clamp(17px,2.1vw,1.65rem); font-variant-numeric: tabular-nums; font-weight: 640; overflow-wrap: anywhere; }
 .management-storage, .management-tool, .management-tool + .storage-facts { border-top: 1px solid var(--line); }
 .management-tool { scroll-margin-top: calc(var(--nav-height) + 12px); min-width: 0; }
 .management-tool :is(h3,.field-help) { margin-block: 0 8px; }
@@ -724,17 +689,16 @@
 }
 @container archive-workspace (width <= 480px) {
   .task-filter-toolbar, .task-bulk-toolbar, .plan-toolbar, .directory-toolbar,
-  .task-card, .directory-row, .directory-featured, .plan-row, .plan-group h2, .plan-summary { padding-inline: .7rem; }
-  .directory-grid { grid-template-columns: minmax(0,1fr); }
+  .task-card, .directory-row, .directory-featured, .plan-row, .plan-group h2, .plan-summary { padding-inline: var(--x-gutter); }
   .library-stats-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }
   .plan-more-actions { position: static; }
   .task-filter-tabs { width: 100%; gap: .1rem; }
-  .task-filter-tabs button { padding: .45rem .22rem; gap: .18rem; font-size: .76rem; flex: 1 1 auto; }
+  .x-shell .task-filter-tabs > button { padding-inline: 3px; gap: 2px; font-size: 13px; }
   .task-filter-tabs button span { font-size: .64rem; }
   .management-directory-fields { grid-template-columns: repeat(2,minmax(0,1fr)); }
   .management-search { grid-column: 1/-1; }
   .management-select { gap: .25rem; }
-  .management-bulk-body { padding-inline: .7rem; }
+  .management-bulk-body { padding-inline: var(--x-gutter); }
   .management-bulk .actions :is(button,select) { min-height: 2.5rem; }
   .storage-leaders li { grid-template-columns: 1.35rem minmax(0,1fr); }
   .storage-breakdown { grid-column: 2; text-align: start; padding-inline-start: 3rem; }
@@ -754,10 +718,8 @@
 
 
 .x-shell .settings-body .connection {
-  background: var(--x-soft);
-  padding: 16px;
-  border: 1px solid var(--x-line);
-  border-radius: var(--x-radius-panel);
+  padding-block: 16px;
+  border-block-start: 1px solid var(--x-line);
   overflow-wrap: anywhere;
 }
 .settings-body .connection + .connection { margin-block-start: 12px; }
@@ -765,6 +727,4 @@
 .x-shell .task-card, .x-shell .plan-row { font-variant-numeric: tabular-nums; padding-block: 16px; }
 .x-shell .task-card .badge, .x-shell .plan-status .badge {
   background: color-mix(in srgb, currentColor 10%, transparent);
-  padding: 4px 9px;
-  border-radius: 999px;
 }

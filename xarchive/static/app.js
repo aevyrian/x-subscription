@@ -42,7 +42,7 @@ function setTheme(value,announce=true){
 }
 let storedTheme;
 try{storedTheme=localStorage.getItem('xarchive_theme');}catch{}
-setTheme(storedTheme||preference('theme')||'light',false);
+setTheme(storedTheme||preference('theme')||'dark',false);
 window.addEventListener('xarchive:set-theme',event=>setTheme(event.detail?.theme));
 const feedOrders={random:'随机浏览',timeline:'时间：新到旧',oldest:'时间：旧到新'};
 const labels={archive:'首页',videos:'仅视频',images:'图片墙',long_quote:'长文与引用',favorites:'书签',bloggers:'博主',subscriptions:'订阅',tasks:'下载',settings:'设置',exports:'导出'};
@@ -264,14 +264,10 @@ async function route(directoryRows,keepSnapshot=false){
   const title=profile?'@'+state.user:archive&&state.post?'帖子详情':state.q&&archive&&state.view==='archive'?'搜索结果':labels[state.view];
   if(changingView||archive||profile)$('content').innerHTML='<p class="loading-state" role="status">正在读取'+title+'…</p>';
   $('shell').classList.toggle('archive-view',archive);
-  $('shell').classList.toggle('home-chrome',isHome);
-  $('shell').classList.toggle('show-assist',isHome);
-  const assist=document.querySelector('.x-assist-inner');
-  if(assist)assist.hidden=!isHome;
   $('shell').classList.toggle('profile-view',profile);
   $('content').classList.toggle('archive-feed',archive);
   $('home-mobile-head').hidden=!isHome;
-  $('page-head').hidden=showTabs;
+  $('page-head').hidden=false;
   $('page-title').textContent=title;
   $('profile-back').hidden=!profile;
   if(profile)$('profile-back').setAttribute('aria-label',typeof profileBackLabel==='function'?profileBackLabel():'返回博主');

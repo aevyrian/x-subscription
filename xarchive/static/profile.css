@@ -18,15 +18,27 @@
 }
 
 .profile-breadcrumb button { display: inline-flex; gap: 6px; padding-inline: 0; }
-.profile-hero {
-  padding: clamp(16px, 2.4vw, 24px);
-  border: 1px solid var(--line);
-  background: var(--canvas);
+.profile-hero { padding: 0 var(--x-gutter) 12px; }
+.profile-banner {
+  margin-inline: calc(-1 * var(--x-gutter));
+  aspect-ratio: 4 / 1;
+  background: var(--x-soft);
 }
-
-.profile-identity { display: flex; align-items: center; gap: 16px; }
-.profile-identity > .avatar { width: 72px; height: 72px; }
-.profile-person { min-width: 0; }
+.profile-identity {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: 8px;
+}
+.profile-identity > .avatar {
+  width: clamp(80px, 19cqi, 128px);
+  height: auto;
+  aspect-ratio: 1;
+  margin-top: -50%;
+  border: 4px solid var(--canvas);
+}
+.profile-actions { justify-content: end; padding-top: 12px; }
+.profile-person { grid-column: 1 / -1; min-width: 0; }
 .profile-title { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
 .profile-title :is(h1,h2) {
   min-width: 0;
@@ -109,7 +121,7 @@
   background: var(--surface);
 }
 
-.profile-menu button { text-align: start; border-color: transparent; border-radius: 7px; }
+.profile-menu button { text-align: start; border-color: transparent; border-radius: var(--control-radius); }
 .profile-menu button.danger { color: var(--red); }
 
 .profile-status:empty { display: none; }
@@ -129,28 +141,6 @@
 .profile-message.is-active { color: var(--accent); background: var(--selected-bg); }
 .profile-message button { min-height: 30px; padding-block: 0; }
 
-.profile-tabs {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: stretch;
-  gap: 4px;
-  margin-block: 12px;
-  border-block-end: 1px solid var(--line);
-  background: var(--canvas);
-}
-.profile-tab {
-  min-height: 44px;
-  padding: 8px 12px;
-  border: 0;
-  border-block-end: 2px solid transparent;
-  border-radius: 0;
-  color: var(--muted);
-  background: transparent;
-  font-weight: 580;
-  white-space: nowrap;
-}
-.profile-tab[aria-current="page"] { color: var(--accent); border-block-end-color: var(--accent); font-weight: 700; }
-.profile-tab:focus-visible { outline-offset: -3px; }
 .profile-body { min-width: 0; }
 #profile-feed-controls [data-kind], #profile-feed-controls .feed-tabs:has([data-kind]) { display: none; }
 
@@ -188,13 +178,9 @@
 .profile-delete-option { display: flex; flex-direction: row; gap: 8px; align-items: center; margin-block-start: 12px; }
 
 @container archive-workspace (width <= 620px) {
-  .profile-identity { gap: 12px; }
-  .profile-identity > .avatar { width: 56px; height: 56px; }
   .profile-metrics { gap: 4px 16px; }
   .profile-plan, .profile-actions { width: 100%; }
   .profile-plan-state { flex-basis: 100%; }
-  .profile-actions { justify-content: space-between; }
-  .profile-tab { flex: 1 1 auto; padding-inline: clamp(3px, 1.5vw, 8px); font-size: .82rem; }
   .profile-task { padding-inline: 12px; }
   .profile-task-summary > span:not(.badge) { flex-basis: 100%; }
   #profile-task-list { padding-block-end: 40px; }
@@ -206,7 +192,6 @@
 }
 
 @media (max-width: 350px) {
-  .profile-tabs { flex-wrap: wrap; }
   .profile-progress { grid-template-columns: 1fr; }
 }
 .profile-bio, .profile-aliases { margin-block: 8px; white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -225,13 +210,6 @@
 .profile-hero .profile-title h2 { font-size: 22px; letter-spacing: -.02em; }
 .profile-hero .profile-bio { margin-block: 14px; font-size: 15px; line-height: 1.6; }
 .profile-metrics dd { order: -1; font-size: 16px; font-variant-numeric: tabular-nums; }
-.profile-hero .profile-plan {
-  flex: 1 1 380px;
-  min-width: 0;
-  padding: 12px;
-  background: var(--x-soft);
-  border-radius: var(--x-radius-panel);
-}
 .profile-replies-option { cursor: pointer; min-height: 32px; }
 .profile-hero .profile-secondary-actions { gap: 4px; margin-block-start: 0; }
 .x-shell .profile-secondary-actions button.quiet {
@@ -248,7 +226,4 @@
   color: var(--x-amber);
   background: var(--gold-bg);
   line-height: 1.5;
-}
-@media (min-width: 768px) {
-  .profile-hero .profile-identity > .avatar { width: 84px; height: 84px; }
 }
