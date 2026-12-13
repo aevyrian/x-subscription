@@ -67,13 +67,18 @@
   --blue: var(--x-blue);
   --button: var(--x-text);
   --button-text: var(--x-bg);
-  --selected-bg: var(--x-hover);
+  --selected-bg: color-mix(in srgb, var(--x-blue) 12%, var(--x-bg));
   --media: var(--x-soft);
   --green: var(--x-green);
   --red: var(--x-red);
   --gold: var(--x-amber);
-  --gold-bg: var(--x-soft);
-  --shadow: none;
+  --gold-bg: color-mix(in srgb, var(--x-amber) 12%, var(--x-bg));
+  --x-radius-media: 18px;
+  --x-radius-panel: 14px;
+  --x-ease: cubic-bezier(.2,.7,.2,1);
+  --x-fast: 150ms var(--x-ease);
+  --x-floating: 0 8px 32px color-mix(in srgb, var(--x-text) 12%, transparent);
+  --shadow: var(--x-floating);
   --card-shadow: none;
   --x-control-height: 36px;
   --x-bottom-height: 53px;
@@ -215,15 +220,15 @@ body { margin: 0; min-inline-size: 0; background: var(--x-bg); }
   gap: 10px;
   inline-size: 100%;
   min-block-size: 43px;
-  border: 1px solid var(--x-edge);
+  border: 1px solid transparent;
   border-radius: 999px;
   padding: 0 13px;
-  background: var(--x-bg);
+  background: var(--x-soft);
   color: var(--x-muted);
   font-size: 14px;
   text-align: start;
 }
-.x-shell :is(.x-assist, .assist) :is(.x-search, .search, .command-trigger):hover { background: var(--x-soft); }
+.x-shell :is(.x-assist, .assist) :is(.x-search, .search, .command-trigger):hover { background: var(--x-hover); }
 :is(.x-assist-section, .as-card) { border: 1px solid var(--x-line); border-radius: 17px; background: var(--x-soft); overflow: hidden; }
 :is(.x-assist-section, .as-card) h2 { margin: 0; padding: 12px 15px 8px; font-size: 20px; font-weight: 800; }
 :is(.x-assist-row, .as-row, .as-desc) { padding: 8px 15px; min-inline-size: 0; overflow-wrap: anywhere; }
@@ -323,7 +328,7 @@ body { margin: 0; min-inline-size: 0; background: var(--x-bg); }
   gap: 12px;
 }
 .x-shell :is(.x-post-heading, .tweet-head, .tweet-by) { display: flex; flex-wrap: wrap; min-inline-size: 0; align-items: baseline; gap: 4px 8px; }
-.x-shell :is(.x-post-text, .tweet-text, .feed-text, .feed-copy) { font-size: 15px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
+.x-shell :is(.x-post-text, .tweet-text, .feed-text, .feed-copy) { font-size: 15px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
 .x-shell :is(.x-post-quote, .quote) {
   padding: 8px 12px;
   margin: 8px 0 0;
@@ -392,7 +397,7 @@ body { margin: 0; min-inline-size: 0; background: var(--x-bg); }
   aspect-ratio: 16 / 9;
   background: var(--x-soft);
 }
-.x-video-inline .x-video-frame { border: 1px solid var(--x-line); border-radius: 16px; }
+.x-video-inline .x-video-frame { border: 1px solid var(--x-line); border-radius: var(--x-radius-media); }
 .x-video-inline .x-video-frame.is-portrait { aspect-ratio: 9 / 16; max-block-size: min(65dvh, 560px); }
 .x-video-frame video { display: block; inline-size: 100%; block-size: 100%; min-block-size: 0; object-fit: contain; }
 .x-video-placeholder {
@@ -453,7 +458,10 @@ body { margin: 0; min-inline-size: 0; background: var(--x-bg); }
   background: var(--x-soft);
   padding: max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom)) 16px;
 }
-.x-reel-side > * + * { margin-block-start: 8px; }
+.x-reel-side > * + * { margin-block-start: 12px; }
+.x-reel-side .x-reel-text { font-size: 15px; line-height: 1.6; }
+.x-reel-overlay .x-reel-controls button { min-block-size: 40px; }
+.x-reel-screen video { accent-color: var(--x-blue); }
 .x-reel-side h2 { font-size: 17px; }
 .x-reel-text, .x-reel-quote { margin-inline: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .x-reel-quote { border-inline-start: 2px solid var(--x-edge); padding-inline-start: 12px; }
@@ -679,14 +687,14 @@ body { margin: 0; min-inline-size: 0; background: var(--x-bg); }
 .x-shell :is(.applied-filters,.feed-sentinel,.pagination) { padding-inline: var(--x-gutter); }
 .x-shell .archive-feed { margin-block-start: 0; gap: 0; }
 .x-shell .feed-matches { margin: 0; border-radius: 0; border-inline: 0; }
-.x-shell .gallery-wall { --wall-columns: 3; padding: 8px var(--x-gutter); }
+.x-shell .gallery-wall { --wall-columns: 3; --wall-gap: 6px; padding: 6px; }
 .x-shell .feed-entry :is(.feed-name,.feed-tags button,.feed-copy .copy-link,.feed-copy-toggle) { min-block-size: 0; }
 .x-shell .feed-entry {
   --feed-avatar-size: 42px;
   --feed-avatar-gap: 9px;
   position: relative;
   min-block-size: calc(var(--feed-avatar-size) + 19px);
-  padding: 12px 15px 7px calc(15px + var(--feed-avatar-size) + var(--feed-avatar-gap));
+  padding: 12px 15px 10px calc(15px + var(--feed-avatar-size) + var(--feed-avatar-gap));
 }
 .x-shell .feed-entry .feed-avatar {
   position: absolute;
@@ -707,7 +715,7 @@ body { margin: 0; min-inline-size: 0; background: var(--x-bg); }
   inline-size: 36px;
   min-block-size: 29px;
 }
-.x-shell .feed-copy { margin-block-start: 3px; }
+.x-shell .feed-copy { margin-block-start: 5px; }
 .x-shell .feed-gallery { margin-block-start: 10px; }
 .x-shell .feed-actions { justify-content: space-between; min-block-size: 35px; gap: 2px; margin: 6px 0 0; padding: 0; border: 0; }
 .x-shell .feed-action-icons { display: flex; align-items: center; gap: 2px; margin-inline-start: auto; }
@@ -729,7 +737,7 @@ body { margin: 0; min-inline-size: 0; background: var(--x-bg); }
 #post-actions-content > .x-link { padding: 8px 10px; }
 .x-shell .feed-video-entry video { max-block-size: min(72dvh, 620px); }
 .x-shell .profile-page { --profile-sticky-top: var(--x-heading-height); }
-.x-shell .profile-hero { margin: 0; border-radius: 0; border-inline: 0; }
+.x-shell .profile-hero { margin: 0; padding-block: 20px 12px; border: 0; border-radius: 0; }
 
 @media (768px <= width < 1200px) {
   .x-shell { --x-rail-track: 76px; }
@@ -798,4 +806,36 @@ body { margin: 0; min-inline-size: 0; background: var(--x-bg); }
   :is(.x-shell, .x-reel-overlay, .x-export-studio) *,
   :is(.x-shell, .x-reel-overlay, .x-export-studio) *::before,
   :is(.x-shell, .x-reel-overlay, .x-export-studio) *::after { scroll-behavior: auto; transition: none; }
+}
+
+/* Keep the timeline quiet until a pointer or keyboard enters a post. */
+.x-shell .x-rail [aria-current="page"] svg,
+.x-bottom-nav [aria-current="page"] svg { color: var(--x-blue); stroke-width: 2.35; }
+.x-shell .wall-card { border-radius: var(--x-radius-panel); }
+.x-shell .feed-gallery { outline: 1px solid color-mix(in srgb, var(--x-edge) 50%, transparent); outline-offset: -1px; }
+.x-shell .feed-entry .feed-action-icons button:hover,
+.x-shell .feed-entry .feed-action-icons button:focus-visible {
+  color: var(--x-link);
+  background: var(--selected-bg);
+}
+.x-shell .feed-action-icons [aria-pressed="true"] svg { fill: currentColor; }
+.x-shell .feed-sentinel, .x-shell .empty { padding-block: 32px; text-align: center; color: var(--x-muted); }
+:root :is(.app-popover, .profile-menu, .xa-queue-drawer) { box-shadow: var(--x-floating); }
+@media (hover: hover) and (pointer: fine) {
+  .x-shell .feed-entry:hover { background: color-mix(in srgb, var(--x-soft) 55%, var(--x-bg)); }
+  .x-shell .feed-entry:not(:hover,:focus-within) .feed-action-icons button:not([aria-pressed="true"]) { opacity: .82; }
+  .x-shell .wall-card:hover img { filter: brightness(.91); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  :where(.x-shell, .xa-queue-drawer, .media-viewer, .share-main) :is(button, a, .feed-entry, .wall-card img) {
+    transition: background-color var(--x-fast), color var(--x-fast), opacity var(--x-fast), filter var(--x-fast);
+  }
+  @keyframes x-enter { from { opacity: 0; translate: 0 5px; } }
+  dialog[open]:not(.media-viewer), .xa-queue-drawer:not([hidden]), .profile-more[open] .profile-menu {
+    animation: x-enter 180ms var(--x-ease);
+  }
+}
+@media (width < 768px) {
+  .x-shell { --x-radius-media: 14px; --x-radius-panel: 10px; }
+  .x-shell .feed-action-icons button { min-block-size: 40px; min-inline-size: 40px; }
 }

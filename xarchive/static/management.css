@@ -752,3 +752,19 @@
   .directory-tabs button, .settings-nav button { min-height: 2.5rem; }
 }
 
+
+.x-shell .settings-body .connection {
+  background: var(--x-soft);
+  padding: 16px;
+  border: 1px solid var(--x-line);
+  border-radius: var(--x-radius-panel);
+  overflow-wrap: anywhere;
+}
+.settings-body .connection + .connection { margin-block-start: 12px; }
+.settings-body .connection h3 { margin-block: 0 8px; font-size: 16px; }
+.x-shell .task-card, .x-shell .plan-row { font-variant-numeric: tabular-nums; padding-block: 16px; }
+.x-shell .task-card .badge, .x-shell .plan-status .badge {
+  background: color-mix(in srgb, currentColor 10%, transparent);
+  padding: 4px 9px;
+  border-radius: 999px;
+}

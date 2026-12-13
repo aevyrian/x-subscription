@@ -202,3 +202,15 @@
   :is(.xa-queue-drawer, .xa-queue-root, .xa-queue-rail) progress:indeterminate::-webkit-progress-value { background: transparent; animation: none; }
   :is(.xa-queue-drawer, .xa-queue-root, .xa-queue-rail) progress:indeterminate::-moz-progress-bar { background: transparent; animation: none; }
 }
+
+.xa-queue-drawer .xa-queue-row { padding-block: 14px; }
+.xa-queue-row .xa-queue-badge {
+  font-variant-numeric: tabular-nums;
+  line-height: 1.5;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: color-mix(in srgb, currentColor 11%, transparent);
+}
+.xa-queue-row .xa-queue-error { color: var(--red); margin-block-start: 4px; }
+.xa-queue-row .xa-queue-row-progress { margin-block: 8px; border-radius: 999px; overflow: hidden; }
+.xa-queue-row-detail { font-variant-numeric: tabular-nums; }

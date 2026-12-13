@@ -138,13 +138,13 @@
   gap: 2px;
   margin-block-start: 14px;
   overflow: hidden;
-  border-radius: 16px;
+  border-radius: var(--x-radius-media, 16px);
   isolation: isolate;
   background: var(--surface);
 }
 .feed-gallery.layout-1 { grid-template-columns: minmax(0, 1fr); width: fit-content; max-width: 100%; background: transparent; }
-.feed-gallery.layout-2 { aspect-ratio: 7 / 4; }
-.feed-gallery.layout-3, .feed-gallery.layout-4 { aspect-ratio: 3 / 2; grid-template-rows: repeat(2, minmax(0,1fr)); }
+.feed-gallery.layout-2 { aspect-ratio: 16 / 9; }
+.feed-gallery.layout-3, .feed-gallery.layout-4 { aspect-ratio: 16 / 9; grid-template-rows: repeat(2, minmax(0,1fr)); }
 .feed-gallery.layout-3 > :first-child { grid-row: span 2; }
 .is-detail .feed-gallery.layout-4 {
   aspect-ratio: auto;

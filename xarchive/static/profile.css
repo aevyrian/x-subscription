@@ -221,3 +221,34 @@
 .profile-coverage-reason { display: block; }
 .profile-secondary-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-block-start: 8px; }
 @media (max-width: 380px) { .profile-coverage { grid-template-columns: 1fr; } }
+
+.profile-hero .profile-title h2 { font-size: 22px; letter-spacing: -.02em; }
+.profile-hero .profile-bio { margin-block: 14px; font-size: 15px; line-height: 1.6; }
+.profile-metrics dd { order: -1; font-size: 16px; font-variant-numeric: tabular-nums; }
+.profile-hero .profile-plan {
+  flex: 1 1 380px;
+  min-width: 0;
+  padding: 12px;
+  background: var(--x-soft);
+  border-radius: var(--x-radius-panel);
+}
+.profile-replies-option { cursor: pointer; min-height: 32px; }
+.profile-hero .profile-secondary-actions { gap: 4px; margin-block-start: 0; }
+.x-shell .profile-secondary-actions button.quiet {
+  padding-inline: 8px;
+  color: var(--x-muted);
+  font-size: 13px;
+  border-color: transparent;
+}
+.x-shell .profile-secondary-actions button.quiet:hover { background: var(--selected-bg); color: var(--x-link); }
+.profile-page [data-profile-suspended] {
+  width: fit-content;
+  padding: 8px 12px;
+  border-radius: var(--x-radius-panel);
+  color: var(--x-amber);
+  background: var(--gold-bg);
+  line-height: 1.5;
+}
+@media (min-width: 768px) {
+  .profile-hero .profile-identity > .avatar { width: 84px; height: 84px; }
+}
